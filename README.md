@@ -3,10 +3,12 @@
 Daily public forecasts for the SE4 electricity market, scored against naive
 baselines on a record that is never edited.
 
-Status 2026-10-26: steps 0 to 4 built. Contracts, fetchers with a monthly
-cache, a feature table with a leakage test over every row, the baselines, and
-a first price model backtested month by month against them. No forecast has
-been issued yet.
+Status 2026-10-26: steps 0 to 8 built. Contracts, fetchers with a monthly
+cache, a feature table with a leakage test over every row, the baselines, a
+price model backtested month by month against them with conformal intervals,
+and the live loop: a daily GitHub Actions job that issues one forecast, scores
+it the same afternoon and rebuilds `docs/index.html`. No forecast has been
+issued yet; the record starts the day the workflow first runs.
 
 ## The task
 
@@ -66,7 +68,7 @@ Full table with RMSE and both windows: `results/baselines.csv`.
 
 Gradient boosting (LightGBM, L1 objective, 800 rounds, hyperparameters fixed in
 `src/prognos/model.py` before the first run and never tuned on the test
-window). Features: the lagged prices and settlement from the table above, the
+window), with a split-conformal interval. Features: the lagged prices and settlement from the table above, the
 calendar, and the shape of day D's curve (its mean, spread, and where the
 target hour sits in it), all derived from columns the leakage test cleared.
 Rolling monthly retrain: every test month is predicted by a model trained only
@@ -76,29 +78,51 @@ daily difference, so the same days enter both sides of every resample.
 
 | Segment | Days | MAE model | MAE persistence | Skill | 95 % CI | 10 to 90 coverage |
 |---|---|---|---|---|---|---|
-| all (2025-07 to 2026-10) | 483 | 28.1 | 34.4 | 0.185 | 0.156 to 0.213 | 0.63 |
-| 15-minute market (2025-10 on) | 392 | 29.4 | 36.5 | 0.195 | 0.161 to 0.226 | 0.62 |
-| hourly market (2025-07 to 09) | 91 | 22.5 | 25.6 | 0.122 | 0.050 to 0.187 | 0.69 |
+| all (2025-07 to 2026-10) | 483 | 28.4 | 34.4 | 0.174 | 0.146 to 0.202 | 0.76 |
+| 15-minute market (2025-10 on) | 392 | 29.7 | 36.5 | 0.186 | 0.153 to 0.217 | 0.75 |
+| hourly market (2025-07 to 09) | 91 | 23.0 | 25.6 | 0.102 | 0.029 to 0.166 | 0.79 |
 
 What the table says:
 
-- The model beats yesterday's curve by 18 % on the test window and in each of
+- The model beats yesterday's curve by 17 % on the test window and in each of
   the sixteen months separately (`results/backtest_monthly.csv`). The kill
   criterion in the plan, an interval clear of zero, is met.
 - It is a lag-and-calendar model: it knows no weather and no fuel price. The
   18 % is what the recent price history alone is worth. The gap to a real
   trader's desk is the forecasts of wind, load and transfer capacity, which
   wait for the ENTSO-E token.
-- The quantile models are too narrow. A 10 to 90 interval should cover 80 % of
-  outcomes and covers 63 %. The point forecast is usable; the interval is not,
-  and is reported here rather than fixed in the same run so the fix is a
-  separate, dated change.
+- Intervals are split conformal: the model is fitted on all training days but
+  the last 90, the signed residuals on those 90 held-out days give the 10th and
+  90th percentile offsets, and the interval is the point forecast plus them.
+  The first run used three separately trained quantile models instead and
+  covered 63 % where 80 % was the target; that run is in the git history
+  (commit 7979a64). The conformal interval covers 76 %, still under target,
+  and costs about one point of skill because 90 days leave the training set.
 - The two worst months, September and October 2026, are the two worst for
   persistence as well: 63 and 55 EUR/MWh against 48 and 45 for the model. The
   model's error scales with the market's volatility rather than escaping it.
 
 Predictions per hour are in `data/features/predictions_price.parquet` after a
 run; scores in `results/backtest.csv`.
+
+## The live loop
+
+`.github/workflows/daily.yml` runs twice a day on GitHub's free runners:
+
+- 08:00 UTC: fetch, build features, issue the forecast for tomorrow as
+  `forecasts/YYYY-MM-DD.json`, commit it. The file carries the issue time and a
+  sha256 of its rows; the commit lands hours before the auction publishes at
+  about 12:45 CET. A second run on the same day is refused.
+- 14:00 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
+  every forecast whose truth is complete, write a `no_forecast` row for any day
+  the morning job did not run, rebuild `docs/index.html`, commit.
+
+Nothing is ever rewritten. Summaries are recomputed from the files. The page is
+served from `docs/` by GitHub Pages once the repository is public; on a private
+repository it is only a committed file.
+
+Running cost: zero. Every source is keyless and free, state lives in the repo,
+and the runner is GitHub's.
 
 ## Data
 
@@ -115,5 +139,8 @@ uv run python pipeline/01_fetch.py
 uv run python pipeline/02_build_features.py
 uv run python pipeline/03_baselines.py
 uv run python pipeline/04_train_gbm.py
+uv run python pipeline/06_issue_forecast.py
+uv run python pipeline/07_score.py
+uv run python pipeline/08_build_site.py
 uv run pytest
 ```

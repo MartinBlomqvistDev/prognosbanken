@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prognosbanken SE4</title>
+<style>
+:root { --bg: #ffffff; --fg: #1b1b1b; --muted: #6b6b6b; --grid: #e4e4e4;
+  --model: #1f5fbf; --persistence: #b45309; }
+@media (prefers-color-scheme: dark) { :root { --bg: #121212; --fg: #e8e8e8;
+  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #f0a04b; } }
+body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
+  margin: 0 auto; max-width: 760px; padding: 24px 16px; }
+h1 { font-size: 1.6rem; margin: 0 0 4px; } h2 { font-size: 1.15rem; margin-top: 32px; }
+p.lead { font-size: 1.05rem; } .muted { color: var(--muted); }
+svg { width: 100%; height: auto; display: block; margin: 12px 0; }
+.model { fill: none; stroke: var(--model); stroke-width: 2; }
+.persistence { fill: none; stroke: var(--persistence); stroke-width: 2; stroke-dasharray: 4 3; }
+.grid { stroke: var(--grid); stroke-width: 1; } .tick { fill: var(--muted); font-size: 11px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+details { margin: 8px 0; } .legend span { display: inline-block; margin-right: 16px; }
+.legend i { display: inline-block; width: 24px; height: 0; border-top: 3px solid; margin-right: 6px; }
+</style>
+</head>
+<body>
+<h1>Prognosbanken SE4</h1>
+<p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
+issued every morning before the auction, scored against yesterday's curve when the result
+is published, on a record that is never edited. Built 2026-10-26 22:20 UTC.</p>
+
+<h2>Live record</h2>
+<p class="lead">No live days scored yet. The backtest below is the only number so far.</p>
+<p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
+<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
+<span class="muted">daily mean absolute error, EUR/MWh</span></p>
+<p>No scored days yet.</p>
+
+<details><summary>Every scored day</summary></details>
+
+<h2>Backtest, before any live day</h2>
+<p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-26, 483 days.
+Model MAE 28.4 against persistence 34.4 EUR/MWh,
+skill 0.174 with a 95&nbsp;% interval of
+0.146 to 0.202 on the paired daily difference.
+The 10 to 90 interval covered 76% of outcomes against a target of 80&nbsp;%.</p>
+<details><summary>Backtest by segment</summary><table><thead><tr><th>segment</th><th>days</th><th>mae_model</th><th>mae_persistence</th><th>skill_vs_persistence</th><th>skill_ci_low</th><th>skill_ci_high</th><th>coverage_10_90</th></tr></thead><tbody><tr><td>all</td><td>483</td><td>28.432</td><td>34.436</td><td>0.174</td><td>0.146</td><td>0.202</td><td>0.759</td></tr><tr><td>15min</td><td>392</td><td>29.698</td><td>36.492</td><td>0.186</td><td>0.153</td><td>0.217</td><td>0.752</td></tr><tr><td>hourly</td><td>91</td><td>22.978</td><td>25.58</td><td>0.102</td><td>0.029</td><td>0.166</td><td>0.788</td></tr></tbody></table></details>
+
+<h2>What this page does not show</h2>
+<ul>
+<li>Any weather. The model uses only past prices, past settled production and consumption,
+and the calendar. The gap to a trading desk is the wind, load and transfer-capacity forecasts.</li>
+<li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
+trading result.</li>
+<li>The backtest's weather honesty. It has none to be honest about, since it uses no weather;
+once forecast features are added, backtest and live skill will be reported side by side.</li>
+<li>Anything edited after the fact. Forecast files are committed before the auction clears and
+carry a hash of their rows; scorecard files are written once. The git history is the audit trail.</li>
+</ul>
+<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät. Code and every
+forecast ever issued: the repository this page is served from.</p>
+</body>
+</html>

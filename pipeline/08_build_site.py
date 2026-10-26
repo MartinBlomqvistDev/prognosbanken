@@ -1,0 +1,200 @@
+"""Step 8: render the scorecard as one static page with inline SVG.
+
+No external dependencies, light and dark mode, a table under every chart, and
+a section on what the page does not show. Reads only committed files:
+``scorecard/*.json``, ``results/backtest.csv`` and ``results/baselines.csv``.
+"""
+
+import argparse
+import html
+from datetime import UTC, datetime
+
+import pandas as pd
+
+from prognos.live import ROOT, load_scorecard, summary
+
+DOCS = ROOT / "docs"
+RESULTS = ROOT / "results"
+
+
+def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
+    """Daily MAE of model and persistence as two polylines."""
+    if scored.empty:
+        return "<p>No scored days yet.</p>"
+    pad = 36
+    xs = list(range(len(scored)))
+    ymax = max(scored["mae_model"].max(), scored["mae_persistence"].max()) * 1.1 or 1.0
+
+    def x(i: int) -> float:
+        return pad + (width - 2 * pad) * (i / max(len(xs) - 1, 1))
+
+    def y(v: float) -> float:
+        return height - pad - (height - 2 * pad) * (v / ymax)
+
+    def path(col: str) -> str:
+        return " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(scored[col]))
+
+    ticks = "".join(
+        f'<text x="{pad - 6}" y="{y(v):.1f}" text-anchor="end" class="tick">{v:.0f}</text>'
+        f'<line x1="{pad}" x2="{width - pad}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="grid"/>'
+        for v in [0, ymax / 2, ymax]
+    )
+    return (
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Daily MAE, model against persistence">'
+        f"{ticks}"
+        f'<polyline points="{path("mae_persistence")}" class="persistence"/>'
+        f'<polyline points="{path("mae_model")}" class="model"/>'
+        f'<text x="{pad}" y="{height - 8}" class="tick">{scored["issue_day"].iloc[0]}</text>'
+        f'<text x="{width - pad}" y="{height - 8}" text-anchor="end" class="tick">'
+        f"{scored['issue_day'].iloc[-1]}</text>"
+        "</svg>"
+    )
+
+
+def table(frame: pd.DataFrame, columns: list[str]) -> str:
+    head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
+    body = "".join(
+        "<tr>"
+        + "".join(f"<td>{html.escape(str(r[c]))}</td>" for c in columns)
+        + "</tr>"
+        for _, r in frame.iterrows()
+    )
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def render() -> str:
+    scorecard = load_scorecard()
+    live = summary(scorecard)
+    scored = (
+        scorecard[scorecard["status"] == "scored"].sort_values("issue_day")
+        if not scorecard.empty
+        else pd.DataFrame()
+    )
+    backtest = pd.read_csv(RESULTS / "backtest.csv")
+    bt_all = backtest[backtest["segment"] == "all"].iloc[0]
+    built = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+    if live["days_scored"]:
+        headline = (
+            f"{live['days_scored']} days scored. Model MAE {live['mae_model']} against "
+            f"persistence {live['mae_persistence']} EUR/MWh: skill {live['skill_vs_persistence']}. "
+            f"The model beat yesterday's curve on {live['days_model_beat_persistence']} of "
+            f"{live['days_scored']} days. {live['days_missed']} days with no forecast issued."
+        )
+    else:
+        headline = (
+            "No live days scored yet. The backtest below is the only number so far."
+        )
+
+    live_table = (
+        table(
+            scored[
+                [
+                    "issue_day",
+                    "mae_model",
+                    "mae_persistence",
+                    "coverage_10_90",
+                    "truth_mean",
+                ]
+            ].round(2),
+            [
+                "issue_day",
+                "mae_model",
+                "mae_persistence",
+                "coverage_10_90",
+                "truth_mean",
+            ],
+        )
+        if not scored.empty
+        else ""
+    )
+    missed = (
+        scorecard[scorecard["status"] == "no_forecast"]["issue_day"].tolist()
+        if not scorecard.empty
+        else []
+    )
+    missed_html = (
+        "<p>Days with no forecast issued: " + ", ".join(missed) + ".</p>"
+        if missed
+        else ""
+    )
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prognosbanken SE4</title>
+<style>
+:root {{ --bg: #ffffff; --fg: #1b1b1b; --muted: #6b6b6b; --grid: #e4e4e4;
+  --model: #1f5fbf; --persistence: #b45309; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --bg: #121212; --fg: #e8e8e8;
+  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #f0a04b; }} }}
+body {{ background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
+  margin: 0 auto; max-width: 760px; padding: 24px 16px; }}
+h1 {{ font-size: 1.6rem; margin: 0 0 4px; }} h2 {{ font-size: 1.15rem; margin-top: 32px; }}
+p.lead {{ font-size: 1.05rem; }} .muted {{ color: var(--muted); }}
+svg {{ width: 100%; height: auto; display: block; margin: 12px 0; }}
+.model {{ fill: none; stroke: var(--model); stroke-width: 2; }}
+.persistence {{ fill: none; stroke: var(--persistence); stroke-width: 2; stroke-dasharray: 4 3; }}
+.grid {{ stroke: var(--grid); stroke-width: 1; }} .tick {{ fill: var(--muted); font-size: 11px; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 0.9rem; }}
+th, td {{ text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }}
+th:first-child, td:first-child {{ text-align: left; }}
+details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right: 16px; }}
+.legend i {{ display: inline-block; width: 24px; height: 0; border-top: 3px solid; margin-right: 6px; }}
+</style>
+</head>
+<body>
+<h1>Prognosbanken SE4</h1>
+<p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
+issued every morning before the auction, scored against yesterday's curve when the result
+is published, on a record that is never edited. Built {built}.</p>
+
+<h2>Live record</h2>
+<p class="lead">{headline}</p>
+<p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
+<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
+<span class="muted">daily mean absolute error, EUR/MWh</span></p>
+{svg_lines(scored)}
+{missed_html}
+<details><summary>Every scored day</summary>{live_table}</details>
+
+<h2>Backtest, before any live day</h2>
+<p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-26, {int(bt_all["days"])} days.
+Model MAE {bt_all["mae_model"]:.1f} against persistence {bt_all["mae_persistence"]:.1f} EUR/MWh,
+skill {bt_all["skill_vs_persistence"]:.3f} with a 95&nbsp;% interval of
+{bt_all["skill_ci_low"]:.3f} to {bt_all["skill_ci_high"]:.3f} on the paired daily difference.
+The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against a target of 80&nbsp;%.</p>
+<details><summary>Backtest by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+
+<h2>What this page does not show</h2>
+<ul>
+<li>Any weather. The model uses only past prices, past settled production and consumption,
+and the calendar. The gap to a trading desk is the wind, load and transfer-capacity forecasts.</li>
+<li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
+trading result.</li>
+<li>The backtest's weather honesty. It has none to be honest about, since it uses no weather;
+once forecast features are added, backtest and live skill will be reported side by side.</li>
+<li>Anything edited after the fact. Forecast files are committed before the auction clears and
+carry a hash of their rows; scorecard files are written once. The git history is the audit trail.</li>
+</ul>
+<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät. Code and every
+forecast ever issued: the repository this page is served from.</p>
+</body>
+</html>
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args()
+    DOCS.mkdir(exist_ok=True)
+    out = DOCS / "index.html"
+    out.write_text(render(), encoding="utf-8")
+    print(f"wrote {out}")
+
+
+if __name__ == "__main__":
+    main()

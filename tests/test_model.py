@@ -7,6 +7,7 @@ import pytest
 from prognos.config import load_sources
 from prognos.features import build_features
 from prognos.model import (
+    CALIBRATION_DAYS,
     MIN_TRAIN_DAYS,
     add_derived,
     feature_columns,
@@ -22,7 +23,9 @@ from tests.test_features import _synthetic
 def frame():
     sources = load_sources()
     start = datetime(2024, 1, 1, tzinfo=UTC)
-    dayahead, volumes, consumption = _synthetic(start, MIN_TRAIN_DAYS + 80)
+    dayahead, volumes, consumption = _synthetic(
+        start, MIN_TRAIN_DAYS + CALIBRATION_DAYS + 80
+    )
     rng = np.random.default_rng(1)
     dayahead["eur_per_mwh"] = (
         50
@@ -47,7 +50,9 @@ def test_month_folds_cover_test_window(frame):
 
 
 def test_rolling_backtest_never_trains_on_the_fold(frame):
-    test_start = frame["issue_day"].min() + pd.Timedelta(days=MIN_TRAIN_DAYS + 45)
+    test_start = frame["issue_day"].min() + pd.Timedelta(
+        days=MIN_TRAIN_DAYS + CALIBRATION_DAYS + 45
+    )
     test_start = pd.Timestamp(test_start).date()
     preds = rolling_backtest(frame, "price", test_start)
     assert preds["issue_day"].min() >= test_start.replace(day=1)
@@ -56,6 +61,8 @@ def test_rolling_backtest_never_trains_on_the_fold(frame):
     per_fold = preds.groupby("fold")["train_days"].first()
     assert per_fold.is_monotonic_increasing
     assert preds["pred"].notna().all()
+    assert (preds["q10"] <= preds["q50"]).all() and (preds["q50"] <= preds["q90"]).all()
+    assert (preds["q50"] == preds["pred"]).all()
 
 
 def test_pinball_and_paired_skill():

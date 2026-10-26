@@ -1,0 +1,76 @@
+name: daily
+
+on:
+  schedule:
+    - cron: "0 8 * * *"    # issue: 10:00 CEST / 09:00 CET, before the 12:45 CET auction
+    - cron: "0 14 * * *"   # score and rebuild the page, after the auction result
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "issue or score"
+        required: true
+        default: "score"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Restore the monthly cache
+        uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: raw-${{ github.run_id }}
+          restore-keys: raw-
+
+      - run: uv sync --frozen
+
+      - name: Decide which job this run is
+        id: which
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "job=${{ github.event.inputs.job }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "0 8 * * *" ]; then
+            echo "job=issue" >> "$GITHUB_OUTPUT"
+          else
+            echo "job=score" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch
+        run: uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
+
+      - name: Issue today's forecast
+        if: steps.which.outputs.job == 'issue'
+        run: uv run python pipeline/06_issue_forecast.py
+
+      - name: Score and rebuild the page
+        if: steps.which.outputs.job == 'score'
+        run: |
+          uv run python pipeline/07_score.py
+          uv run python pipeline/08_build_site.py
+
+      - name: Commit the record
+        run: |
+          git config user.name "MartinBlomqvistDev"
+          git config user.email "cm.blomqvist@gmail.com"
+          git add forecasts scorecard docs
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "${{ steps.which.outputs.job }} $(date -u +%Y-%m-%d)"
+            git push
+          fi

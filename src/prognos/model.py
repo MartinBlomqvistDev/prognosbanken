@@ -1,4 +1,4 @@
-"""Gradient-boosted price model with rolling monthly retrain.
+"""Gradient-boosted price model with rolling monthly retrain and conformal intervals.
 
 Hyperparameters are fixed here before the first run and are not tuned on the
 test window. Each test month is predicted by a model trained only on issue
@@ -10,6 +10,7 @@ so they inherit the clearance by construction: the shape of day D's curve
 ``price_lag1d`` over the same issue day.
 """
 
+from dataclasses import dataclass
 from datetime import date
 
 import lightgbm as lgb
@@ -21,6 +22,7 @@ from prognos.fetch import next_month
 
 QUANTILES = (0.1, 0.5, 0.9)
 MIN_TRAIN_DAYS = 365
+CALIBRATION_DAYS = 90
 
 NUM_ROUNDS = 800
 PARAMS = {
@@ -77,22 +79,67 @@ def month_folds(frame: pd.DataFrame, test_start: date) -> list[tuple[date, date]
     return folds
 
 
+@dataclass(frozen=True)
+class Fitted:
+    """A point model plus the signed residual quantiles that widen it.
+
+    Split conformal: the model is fitted on all training days except the last
+    ``CALIBRATION_DAYS``, the residuals on those held-out days give the 10th
+    and 90th percentile offsets, and the interval is the point forecast plus
+    those offsets. Residuals come from days the model never saw, which is why
+    the interval is honest where the quantile models of the first run were not.
+    """
+
+    booster: lgb.Booster
+    features: list[str]
+    offset_low: float
+    offset_high: float
+    train_days: int
+    calibration_days: int
+
+    def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
+        pred = self.booster.predict(frame[self.features])
+        return pd.DataFrame(
+            {
+                "pred": pred,
+                "q10": pred + self.offset_low,
+                "q50": pred,
+                "q90": pred + self.offset_high,
+            },
+            index=frame.index,
+        )
+
+
+def fit(train: pd.DataFrame, features: list[str], target: str) -> Fitted:
+    """Fit the point model and calibrate its interval on held-out recent days."""
+    days = sorted(train["issue_day"].unique())
+    if len(days) < MIN_TRAIN_DAYS + CALIBRATION_DAYS:
+        raise ValueError(
+            f"need {MIN_TRAIN_DAYS + CALIBRATION_DAYS} days, have {len(days)}"
+        )
+    split = days[-CALIBRATION_DAYS]
+    core = train[train["issue_day"] < split]
+    calib = train[train["issue_day"] >= split]
+    train_set = lgb.Dataset(core[features], label=core[target])
+    booster = lgb.train({**PARAMS, "objective": "l1"}, train_set, NUM_ROUNDS)
+    residual = calib[target] - booster.predict(calib[features])
+    return Fitted(
+        booster=booster,
+        features=features,
+        offset_low=float(np.quantile(residual, QUANTILES[0])),
+        offset_high=float(np.quantile(residual, QUANTILES[2])),
+        train_days=len(days),
+        calibration_days=calib["issue_day"].nunique(),
+    )
+
+
 def fit_predict_fold(
     train: pd.DataFrame, test: pd.DataFrame, features: list[str], target: str
 ) -> pd.DataFrame:
-    """Fit one point model and one model per quantile, predict the fold."""
-    x_train = train[features]
-    y_train = train[target]
-    x_test = test[features]
+    """Fit on the training days and predict the fold with intervals."""
     out = test[["issue_day", "target_utc", "segment", target, f"{target}_lag1d"]].copy()
-    train_set = lgb.Dataset(x_train, label=y_train, free_raw_data=False)
-    point = lgb.train({**PARAMS, "objective": "l1"}, train_set, NUM_ROUNDS)
-    out["pred"] = point.predict(x_test)
-    for q in QUANTILES:
-        params = {**PARAMS, "objective": "quantile", "alpha": q}
-        model = lgb.train(params, train_set, NUM_ROUNDS)
-        out[f"q{int(q * 100):02d}"] = model.predict(x_test)
-    return out
+    fitted = fit(train, features, target)
+    return pd.concat([out, fitted.predict(test)], axis=1)
 
 
 def rolling_backtest(
