@@ -3,10 +3,10 @@
 Daily public forecasts for the SE4 electricity market, scored against naive
 baselines on a record that is never edited.
 
-Status 2026-10-26: steps 0 to 3 built. Contracts, fetchers with a monthly
-cache, a feature table with a leakage test over every row, and the baselines.
-No model has been trained and no forecast has been issued. The baselines below
-are the table every later model is held to.
+Status 2026-10-26: steps 0 to 4 built. Contracts, fetchers with a monthly
+cache, a feature table with a leakage test over every row, the baselines, and
+a first price model backtested month by month against them. No forecast has
+been issued yet.
 
 ## The task
 
@@ -62,6 +62,44 @@ What the table says before any model exists:
 
 Full table with RMSE and both windows: `results/baselines.csv`.
 
+## Second measured result: the price model against the bar
+
+Gradient boosting (LightGBM, L1 objective, 800 rounds, hyperparameters fixed in
+`src/prognos/model.py` before the first run and never tuned on the test
+window). Features: the lagged prices and settlement from the table above, the
+calendar, and the shape of day D's curve (its mean, spread, and where the
+target hour sits in it), all derived from columns the leakage test cleared.
+Rolling monthly retrain: every test month is predicted by a model trained only
+on issue days before that month began, asserted in code. Skill is 1 minus the
+ratio of MAE to persistence, with a 95 % bootstrap interval on the paired
+daily difference, so the same days enter both sides of every resample.
+
+| Segment | Days | MAE model | MAE persistence | Skill | 95 % CI | 10 to 90 coverage |
+|---|---|---|---|---|---|---|
+| all (2025-07 to 2026-10) | 483 | 28.1 | 34.4 | 0.185 | 0.156 to 0.213 | 0.63 |
+| 15-minute market (2025-10 on) | 392 | 29.4 | 36.5 | 0.195 | 0.161 to 0.226 | 0.62 |
+| hourly market (2025-07 to 09) | 91 | 22.5 | 25.6 | 0.122 | 0.050 to 0.187 | 0.69 |
+
+What the table says:
+
+- The model beats yesterday's curve by 18 % on the test window and in each of
+  the sixteen months separately (`results/backtest_monthly.csv`). The kill
+  criterion in the plan, an interval clear of zero, is met.
+- It is a lag-and-calendar model: it knows no weather and no fuel price. The
+  18 % is what the recent price history alone is worth. The gap to a real
+  trader's desk is the forecasts of wind, load and transfer capacity, which
+  wait for the ENTSO-E token.
+- The quantile models are too narrow. A 10 to 90 interval should cover 80 % of
+  outcomes and covers 63 %. The point forecast is usable; the interval is not,
+  and is reported here rather than fixed in the same run so the fix is a
+  separate, dated change.
+- The two worst months, September and October 2026, are the two worst for
+  persistence as well: 63 and 55 EUR/MWh against 48 and 45 for the model. The
+  model's error scales with the market's volatility rather than escaping it.
+
+Predictions per hour are in `data/features/predictions_price.parquet` after a
+run; scores in `results/backtest.csv`.
+
 ## Data
 
 Every source is public and needs no key. `config/sources.yaml` lists each with
@@ -76,5 +114,6 @@ uv sync
 uv run python pipeline/01_fetch.py
 uv run python pipeline/02_build_features.py
 uv run python pipeline/03_baselines.py
+uv run python pipeline/04_train_gbm.py
 uv run pytest
 ```

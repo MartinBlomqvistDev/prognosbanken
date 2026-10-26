@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "holidays>=0.107",
     "httpx>=0.28.1",
+    "lightgbm>=4.7.0",
     "numpy>=2.3",
     "pandas>=3.0.6",
     "pyarrow>=25.0.1",

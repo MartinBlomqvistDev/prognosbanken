@@ -8,6 +8,8 @@ results/*
 !results/.gitkeep
 !results/baselines.csv
 !results/data_gaps.csv
+!results/backtest.csv
+!results/backtest_monthly.csv
 .env
 CLAUDE.md
 STATUS.md
