@@ -1,0 +1,41 @@
+# Every source the pipeline reads, with the availability rule that the leakage
+# test enforces. Verified by live requests on 2026-10-26; see PLAN section 2.
+#
+# availability: how long after the end of an interval its value is treated as
+# public. Conservative where the source carries no publication timestamp.
+
+issue_time_local: "10:00"      # forecasts are issued at this wall-clock time
+timezone: "Europe/Stockholm"
+area: "SE4"
+history_start: "2021-11-01"    # Nordic single-balance settlement starts here
+
+sources:
+  esett_prices:
+    url: "https://api.opendata.esett.com/EXP14/Prices"
+    mba: "10Y1001A1001A47J"
+    resolution_minutes: 15
+    availability: {kind: "lag_hours", hours: 12}   # observed: same evening
+    note: "Imbalance (single balance) prices per MBA. No publication timestamp."
+  esett_volumes:
+    url: "https://api.opendata.esett.com/EXP16/Volumes"
+    mba: "10Y1001A1001A47J"
+    resolution_minutes: 15
+    availability: {kind: "lag_hours", hours: 60}   # observed: about two days
+    note: "Settled production per type, MWh per quarter hour."
+  esett_consumption:
+    url: "https://api.opendata.esett.com/EXP15/Consumption"
+    mba: "10Y1001A1001A47J"
+    resolution_minutes: 15
+    availability: {kind: "lag_hours", hours: 60}
+    note: "Metered plus profiled consumption, MWh per quarter hour, negative sign."
+  dayahead_prices:
+    url: "https://www.elprisetjustnu.se/api/v1/prices/{year}/{md}_{area}.json"
+    first_day: "2022-11-01"
+    availability: {kind: "published_at_local", day_offset: -1, time: "13:00"}
+    note: "Mirror of the day-ahead auction. Primary source is ENTSO-E once a token exists."
+  mimer_mfrr_energy:
+    url: "https://mimer.svk.se/ManualFrequencyRestorationReserveActivationCM/DownloadText"
+    constraint_area_id: 4
+    first_day: "2025-03-04"
+    availability: {kind: "publication_column", column: "Publiceringstidpunkt"}
+    note: "mFRR energy activation market, hourly rows per area, publication time per row."
