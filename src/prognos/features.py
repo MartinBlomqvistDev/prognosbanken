@@ -133,7 +133,9 @@ def add_lagged(
     lookup = series.dropna()
     for lag in lags_days:
         at = shift_local_days(frame["target_utc"], lag, tz)
-        values = lookup.reindex(at).to_numpy()
+        values = pd.to_numeric(lookup.reindex(at), errors="coerce").to_numpy(
+            dtype=float
+        )
         col = f"{name}_lag{lag}d"
         frame[col] = values
         frame[f"avail_{col}"] = avail_fn(at).to_numpy()

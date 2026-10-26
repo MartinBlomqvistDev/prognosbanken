@@ -134,3 +134,13 @@ def test_shift_local_days_steps_back_calendar_days_on_dst_day(sources):
     # 2026-03-29 02:30 local does not exist; shifting onto it yields NaT.
     target = pd.Series(pd.to_datetime(["2026-03-30T00:30:00Z"]))
     assert pd.isna(shift_local_days(target, 1, sources.tz).iloc[0])
+
+
+def test_lagged_columns_are_float_even_with_nat_lookups(sources):
+    start = datetime(2026, 3, 20, tzinfo=UTC)
+    dayahead, volumes, consumption = _synthetic(start, 20)
+    frame = build_features(dayahead, volumes, consumption, sources)
+    lagged = [c for c in frame.columns if "_lag" in c and not c.startswith("avail_")]
+    assert lagged
+    for col in lagged:
+        assert frame[col].dtype.kind == "f", col

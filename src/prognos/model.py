@@ -98,7 +98,7 @@ class Fitted:
     calibration_days: int
 
     def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
-        pred = self.booster.predict(frame[self.features])
+        pred = self.booster.predict(frame[self.features].astype(float))
         return pd.DataFrame(
             {
                 "pred": pred,
@@ -120,9 +120,9 @@ def fit(train: pd.DataFrame, features: list[str], target: str) -> Fitted:
     split = days[-CALIBRATION_DAYS]
     core = train[train["issue_day"] < split]
     calib = train[train["issue_day"] >= split]
-    train_set = lgb.Dataset(core[features], label=core[target])
+    train_set = lgb.Dataset(core[features].astype(float), label=core[target])
     booster = lgb.train({**PARAMS, "objective": "l1"}, train_set, NUM_ROUNDS)
-    residual = calib[target] - booster.predict(calib[features])
+    residual = calib[target] - booster.predict(calib[features].astype(float))
     return Fitted(
         booster=booster,
         features=features,
