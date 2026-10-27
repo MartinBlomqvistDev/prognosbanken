@@ -2,8 +2,8 @@ name: daily
 
 on:
   schedule:
-    - cron: "0 8 * * *"    # issue: 10:00 CEST / 09:00 CET, before the 12:45 CET auction
-    - cron: "0 14 * * *"   # score and rebuild the page, after the auction result
+    - cron: "23 7 * * *"   # issue: 09:23 CEST / 08:23 CET, before the 12:45 CET auction
+    - cron: "41 13 * * *"  # score and rebuild the page at 15:41 CEST / 14:41 CET, after the auction result
   workflow_dispatch:
     inputs:
       job:
@@ -44,7 +44,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "job=${{ github.event.inputs.job }}" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "0 8 * * *" ]; then
+          elif [ "${{ github.event.schedule }}" = "23 7 * * *" ]; then
             echo "job=issue" >> "$GITHUB_OUTPUT"
           else
             echo "job=score" >> "$GITHUB_OUTPUT"
