@@ -57,6 +57,7 @@ class Source(_Strict):
 
 class Sources(_Strict):
     issue_time_local: time
+    gate_closure_local: time
     timezone: str = Field(min_length=1)
     area: str = Field(min_length=1)
     history_start: date

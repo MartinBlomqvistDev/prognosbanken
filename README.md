@@ -109,20 +109,34 @@ run; scores in `results/backtest.csv`.
 
 `.github/workflows/daily.yml` runs twice a day on GitHub's free runners:
 
-- 08:00 UTC: fetch, build features, issue the forecast for tomorrow as
+- 07:20 UTC: fetch, build features, issue the forecast for tomorrow as
   `forecasts/YYYY-MM-DD.json`, commit it. The file carries the issue time and a
-  sha256 of its rows; the commit lands hours before the auction publishes at
-  about 12:45 CET. A second run on the same day is refused.
-- 14:00 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
+  sha256 of its rows; the commit lands hours before the auction's gate closure
+  at 12:00 CET. A second run on the same day is a no-op.
+- 13:45 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
   every forecast whose truth is complete, write a `no_forecast` row for any day
   the morning job did not run, rebuild `docs/index.html`, commit.
+
+The clock is part of the rule. The issuer refuses to run at or after gate
+closure, and a forecast file whose issue time is past it is scored with status
+`late`: kept in the record, counted in nothing. That status exists because of
+2026-10-28, the first live day, when GitHub's scheduler started the morning job
+at 14:07 UTC, six and three quarter hours after its cron time and two hours
+after the auction result was public. The forecast it issued is on the record
+as late.
+
+Since then the workflow is started on the minute by a Cloudflare Worker with a
+cron trigger (`trigger/`), which calls the GitHub `workflow_dispatch` API with a
+token scoped to this one repository. GitHub's own cron stays in the file as a
+fallback; if it fires first the Worker's call is the no-op, and if it fires
+late the issuer refuses.
 
 Nothing is ever rewritten. Summaries are recomputed from the files. The page is
 served from `docs/` by GitHub Pages once the repository is public; on a private
 repository it is only a committed file.
 
 Running cost: zero. Every source is keyless and free, state lives in the repo,
-and the runner is GitHub's.
+the runner is GitHub's and the trigger is on Cloudflare's free plan.
 
 ## Data
 

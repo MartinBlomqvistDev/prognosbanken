@@ -28,16 +28,17 @@ details { margin: 8px 0; } .legend span { display: inline-block; margin-right: 1
 <h1>Prognosbanken SE4</h1>
 <p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
 issued every morning before the auction, scored against yesterday's curve when the result
-is published, on a record that is never edited. Built 2026-10-28 19:07 UTC.</p>
+is published, on a record that is never edited. Built 2026-10-28 23:26 UTC.</p>
 
 <h2>Live record</h2>
-<p class="lead">1 days scored. Model MAE 132.594 against persistence 79.855 EUR/MWh: skill -0.66. The model beat yesterday's curve on 0 of 1 days. 0 days with no forecast issued.</p>
+<p class="lead">No live days scored yet. The backtest below is the only number so far.</p>
 <p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
 <span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
 <span class="muted">daily mean absolute error, EUR/MWh</span></p>
-<svg viewBox="0 0 720 240" role="img" aria-label="Daily MAE, model against persistence"><text x="30" y="204.0" text-anchor="end" class="tick">0</text><line x1="36" x2="684" y1="204.0" y2="204.0" class="grid"/><text x="30" y="120.0" text-anchor="end" class="tick">73</text><line x1="36" x2="684" y1="120.0" y2="120.0" class="grid"/><text x="30" y="36.0" text-anchor="end" class="tick">146</text><line x1="36" x2="684" y1="36.0" y2="36.0" class="grid"/><polyline points="36.0,112.0" class="persistence"/><polyline points="36.0,51.3" class="model"/><text x="36" y="232" class="tick">2026-10-28</text><text x="684" y="232" text-anchor="end" class="tick">2026-10-28</text></svg>
+<p>No scored days yet.</p>
 
-<details><summary>Every scored day</summary><table><thead><tr><th>issue_day</th><th>mae_model</th><th>mae_persistence</th><th>coverage_10_90</th><th>truth_mean</th></tr></thead><tbody><tr><td>2026-10-28</td><td>132.59</td><td>79.86</td><td>0.08</td><td>300.1</td></tr></tbody></table></details>
+<p>Forecasts issued after the auction's gate closure, kept in the record and excluded from every number above: 2026-10-28 (issued 14:07 UTC, gate 11:00 UTC).</p><details><summary>Late forecasts, scored for the record only</summary><table><thead><tr><th>issue_day</th><th>mae_model</th><th>mae_persistence</th><th>coverage_10_90</th><th>truth_mean</th></tr></thead><tbody><tr><td>2026-10-28</td><td>132.59</td><td>79.86</td><td>0.08</td><td>300.1</td></tr></tbody></table></details>
+<details><summary>Every scored day</summary></details>
 
 <h2>Backtest, before any live day</h2>
 <p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-26, 483 days.
@@ -56,7 +57,9 @@ trading result.</li>
 <li>The backtest's weather honesty. It has none to be honest about, since it uses no weather;
 once forecast features are added, backtest and live skill will be reported side by side.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
-carry a hash of their rows; scorecard files are written once. The git history is the audit trail.</li>
+carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
+A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
+late and counts for nothing.</li>
 </ul>
 <p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät. Code and every
 forecast ever issued: the repository this page is served from.</p>

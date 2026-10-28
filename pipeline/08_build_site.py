@@ -80,7 +80,8 @@ def render() -> str:
             f"{live['days_scored']} days scored. Model MAE {live['mae_model']} against "
             f"persistence {live['mae_persistence']} EUR/MWh: skill {live['skill_vs_persistence']}. "
             f"The model beat yesterday's curve on {live['days_model_beat_persistence']} of "
-            f"{live['days_scored']} days. {live['days_missed']} days with no forecast issued."
+            f"{live['days_scored']} days. {live['days_missed']} days with no forecast issued, "
+            f"{live['days_late']} issued after gate closure and excluded."
         )
     else:
         headline = (
@@ -117,6 +118,41 @@ def render() -> str:
     missed_html = (
         "<p>Days with no forecast issued: " + ", ".join(missed) + ".</p>"
         if missed
+        else ""
+    )
+    late = (
+        scorecard[scorecard["status"] == "late"].sort_values("issue_day")
+        if not scorecard.empty
+        else pd.DataFrame()
+    )
+    late_html = (
+        "<p>Forecasts issued after the auction's gate closure, kept in the record and "
+        "excluded from every number above: "
+        + ", ".join(
+            f"{r.issue_day} (issued {r.issued_utc[11:16]} UTC, gate {r.gate_closure_utc[11:16]} UTC)"
+            for r in late.itertuples()
+        )
+        + ".</p><details><summary>Late forecasts, scored for the record only</summary>"
+        + table(
+            late[
+                [
+                    "issue_day",
+                    "mae_model",
+                    "mae_persistence",
+                    "coverage_10_90",
+                    "truth_mean",
+                ]
+            ].round(2),
+            [
+                "issue_day",
+                "mae_model",
+                "mae_persistence",
+                "coverage_10_90",
+                "truth_mean",
+            ],
+        )
+        + "</details>"
+        if not late.empty
         else ""
     )
 
@@ -159,6 +195,7 @@ is published, on a record that is never edited. Built {built}.</p>
 <span class="muted">daily mean absolute error, EUR/MWh</span></p>
 {svg_lines(scored)}
 {missed_html}
+{late_html}
 <details><summary>Every scored day</summary>{live_table}</details>
 
 <h2>Backtest, before any live day</h2>
@@ -178,7 +215,9 @@ trading result.</li>
 <li>The backtest's weather honesty. It has none to be honest about, since it uses no weather;
 once forecast features are added, backtest and live skill will be reported side by side.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
-carry a hash of their rows; scorecard files are written once. The git history is the audit trail.</li>
+carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
+A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
+late and counts for nothing.</li>
 </ul>
 <p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät. Code and every
 forecast ever issued: the repository this page is served from.</p>

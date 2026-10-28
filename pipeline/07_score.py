@@ -23,7 +23,9 @@ def main() -> None:
     today = args.today or datetime.now(UTC).astimezone(sources.tz).date()
     # Forecasts for today's target day can be scored once today's auction is out,
     # so the scorer walks up to and including today.
-    written = score_all(today + timedelta(days=1), load_source("dayahead_prices"))
+    written = score_all(
+        today + timedelta(days=1), load_source("dayahead_prices"), sources
+    )
     for path in written:
         print(f"wrote {path}")
     print(summary(load_scorecard()))

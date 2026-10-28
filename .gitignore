@@ -13,3 +13,4 @@ results/*
 .env
 CLAUDE.md
 STATUS.md
+.wrangler/

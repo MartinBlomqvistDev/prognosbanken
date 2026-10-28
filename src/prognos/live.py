@@ -9,6 +9,10 @@ Two rules make the record trustworthy:
 - A scorecard file is written once per forecast when every target hour has a
   truth value. Days with no forecast file get a scorecard row that says so.
   Summaries are recomputed from the files, never edited by hand.
+- A forecast only counts if it was issued before the auction's gate closure.
+  ``issue`` refuses to run after it, and a forecast file whose issue time is
+  at or after it is scored with status ``late`` and excluded from every
+  summary number. The file stays in the record either way.
 """
 
 import hashlib
@@ -27,6 +31,17 @@ FORECASTS_DIR = ROOT / "forecasts"
 SCORECARD_DIR = ROOT / "scorecard"
 MODEL_NAME = "lgbm_l1_conformal"
 TARGET = "price"
+
+
+class LateIssueError(RuntimeError):
+    """The clock is past gate closure; a forecast now would not be a forecast."""
+
+
+def gate_closure_utc(day: date, sources: Sources) -> datetime:
+    """When the day-ahead auction for ``day + 1`` stops accepting bids."""
+    return datetime.combine(
+        day, sources.gate_closure_local, tzinfo=sources.tz
+    ).astimezone(UTC)
 
 
 def _rows_hash(rows: list[dict]) -> str:
@@ -54,11 +69,18 @@ def issue(
 
     Raises:
         FileExistsError: If a forecast for ``today`` already exists.
+        LateIssueError: If ``now_utc`` is at or after gate closure.
         RuntimeError: If any feature of today's row became public after now.
     """
     path = forecast_path(today)
     if path.exists():
         raise FileExistsError(f"forecast for {today} already issued: {path}")
+    gate = gate_closure_utc(today, sources)
+    if now_utc.astimezone(UTC) >= gate:
+        raise LateIssueError(
+            f"{now_utc.astimezone(UTC):%Y-%m-%d %H:%M} UTC is past gate closure "
+            f"{gate:%H:%M} UTC for {today}; not issued"
+        )
     frame = build_features(dayahead, volumes, consumption, sources, end=today)
     data = add_derived(frame)
     features = feature_columns(data)
@@ -70,8 +92,12 @@ def issue(
     bad = leakage_violations(row)
     if not bad.empty:
         raise RuntimeError(f"features public after issue time:\n{bad.to_string()}")
-    if row[features].isna().any().any():
-        missing = row[features].columns[row[features].isna().any()].tolist()
+    # One empty hour per column is the DST shift (a lag landing on the
+    # ambiguous or nonexistent wall time) and LightGBM takes it as missing.
+    # More than one means a source did not arrive, and nothing is issued.
+    gaps = row[features].isna().sum()
+    if (gaps > 1).any():
+        missing = gaps[gaps > 1].to_dict()
         raise RuntimeError(f"missing features for {today}: {missing}")
     fitted = fit(train, features, TARGET)
     pred = fitted.predict(row)
@@ -110,8 +136,12 @@ def issue(
     return path
 
 
-def score_one(document: dict, truth: pd.Series) -> dict | None:
-    """Score one forecast document against hourly truth; None if truth is incomplete."""
+def score_one(document: dict, truth: pd.Series, sources: Sources) -> dict | None:
+    """Score one forecast document against hourly truth; None if truth is incomplete.
+
+    A forecast issued at or after gate closure is scored like any other but
+    carries status ``late``, so the summary can leave it out.
+    """
     rows = pd.DataFrame(document["rows"])
     rows["target_utc"] = pd.to_datetime(rows["target_utc"], utc=True)
     rows["truth"] = truth.reindex(rows["target_utc"]).to_numpy()
@@ -122,10 +152,14 @@ def score_one(document: dict, truth: pd.Series) -> dict | None:
     ae_model = (rows["pred"] - rows["truth"]).abs()
     ae_persistence = (rows["persistence"] - rows["truth"]).abs()
     covered = (rows["truth"] >= rows["q10"]) & (rows["truth"] <= rows["q90"])
+    issued = datetime.fromisoformat(document["issued_utc"])
+    gate = gate_closure_utc(date.fromisoformat(document["issue_day"]), sources)
     return {
         "issue_day": document["issue_day"],
         "target_day": document["target_day"],
-        "status": "scored",
+        "status": "late" if issued >= gate else "scored",
+        "issued_utc": issued.astimezone(UTC).isoformat(timespec="seconds"),
+        "gate_closure_utc": gate.isoformat(timespec="seconds"),
         "hours": int(len(rows)),
         "mae_model": round(float(ae_model.mean()), 3),
         "mae_persistence": round(float(ae_persistence.mean()), 3),
@@ -136,8 +170,18 @@ def score_one(document: dict, truth: pd.Series) -> dict | None:
     }
 
 
-def score_all(today: date, dayahead: pd.DataFrame) -> list[Path]:
-    """Write one scorecard file per forecast with complete truth, and per missed day."""
+def score_all(
+    today: date,
+    dayahead: pd.DataFrame,
+    sources: Sources,
+    now_utc: datetime | None = None,
+) -> list[Path]:
+    """Write one scorecard file per forecast with complete truth, and per missed day.
+
+    A day without a forecast file is marked ``no_forecast`` only once its gate
+    closure has passed, since until then the morning job may still issue.
+    """
+    now_utc = now_utc or datetime.now(UTC)
     truth = hourly_price(dayahead)
     SCORECARD_DIR.mkdir(exist_ok=True)
     written: list[Path] = []
@@ -154,7 +198,11 @@ def score_all(today: date, dayahead: pd.DataFrame) -> list[Path]:
             continue
         src = forecast_path(day)
         if src.exists():
-            record = score_one(json.loads(src.read_text(encoding="utf-8")), truth)
+            record = score_one(
+                json.loads(src.read_text(encoding="utf-8")), truth, sources
+            )
+        elif now_utc < gate_closure_utc(day, sources):
+            record = None
         else:
             record = {
                 "issue_day": day.isoformat(),
@@ -179,11 +227,12 @@ def load_scorecard() -> pd.DataFrame:
 def summary(scorecard: pd.DataFrame) -> dict:
     """Running totals from the scorecard files; recomputed, never edited."""
     if scorecard.empty:
-        return {"days_scored": 0, "days_missed": 0}
+        return {"days_scored": 0, "days_missed": 0, "days_late": 0}
     scored = scorecard[scorecard["status"] == "scored"]
     out = {
         "days_scored": int(len(scored)),
         "days_missed": int((scorecard["status"] == "no_forecast").sum()),
+        "days_late": int((scorecard["status"] == "late").sum()),
     }
     if not scored.empty:
         out.update(

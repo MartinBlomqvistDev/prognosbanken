@@ -20,7 +20,7 @@ def sandbox(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="module")
 def data():
-    start = datetime(2024, 1, 1, tzinfo=UTC)
+    start = datetime(2023, 12, 15, tzinfo=UTC)
     days = MIN_TRAIN_DAYS + CALIBRATION_DAYS + 30
     dayahead, volumes, consumption = _synthetic(start, days)
     rng = np.random.default_rng(2)
@@ -61,7 +61,7 @@ def test_score_all_scores_and_marks_missed_days(sandbox, data):
         issue_day, sources.issue_time_local, tzinfo=sources.tz
     ).astimezone(UTC)
     live.issue(issue_day, now, dayahead, volumes, consumption, sources)
-    written = live.score_all(last_price_day, dayahead)
+    written = live.score_all(last_price_day, dayahead, sources)
     names = sorted(p.stem for p in written)
     assert names[0] == issue_day.isoformat()
     scored = json.loads(written[0].read_text(encoding="utf-8"))
@@ -73,7 +73,7 @@ def test_score_all_scores_and_marks_missed_days(sandbox, data):
     ]
     assert len(missed) == 2  # the two days after the forecast had no file
     # second run writes nothing: files are never rewritten
-    assert live.score_all(last_price_day, dayahead) == []
+    assert live.score_all(last_price_day, dayahead, sources) == []
     s = live.summary(live.load_scorecard())
     assert s["days_scored"] == 1 and s["days_missed"] == 2
 
@@ -95,7 +95,7 @@ def test_score_one_rejects_tampered_rows():
     }
     truth = pd.Series([1.0], index=pd.to_datetime(["2026-01-02T00:00:00Z"]))
     with pytest.raises(ValueError):
-        live.score_one(doc, truth)
+        live.score_one(doc, truth, load_sources())
 
 
 def test_score_one_waits_for_complete_truth():
@@ -115,5 +115,77 @@ def test_score_one_waits_for_complete_truth():
         "rows": rows,
     }
     truth = pd.Series([], dtype=float, index=pd.DatetimeIndex([], tz=UTC))
-    assert live.score_one(doc, truth) is None
+    assert live.score_one(doc, truth, load_sources()) is None
     assert date(2026, 1, 2).isoformat() == doc["target_day"]
+
+
+def test_issue_refuses_after_gate_closure(sandbox, data):
+    sources = load_sources()
+    dayahead, volumes, consumption = data
+    today = dayahead["time_utc"].max().tz_convert(sources.tz).date() - timedelta(days=1)
+    gate = live.gate_closure_utc(today, sources)
+    with pytest.raises(live.LateIssueError):
+        live.issue(today, gate, dayahead, volumes, consumption, sources)
+    assert not live.forecast_path(today).exists()
+    before = gate - timedelta(minutes=1)
+    assert live.issue(today, before, dayahead, volumes, consumption, sources).exists()
+
+
+def test_late_forecast_is_scored_late_and_excluded():
+    sources = load_sources()
+    rows = [
+        {
+            "target_utc": "2026-01-02T00:00:00+00:00",
+            "pred": 1.0,
+            "q10": 0.0,
+            "q90": 2.0,
+            "persistence": 1.0,
+        }
+    ]
+    doc = {
+        "issue_day": "2026-01-01",
+        "target_day": "2026-01-02",
+        "rows_sha256": live._rows_hash(rows),
+        "rows": rows,
+    }
+    truth = pd.Series([1.5], index=pd.to_datetime(["2026-01-02T00:00:00Z"]))
+    gate = live.gate_closure_utc(date(2026, 1, 1), sources)
+    doc["issued_utc"] = gate.isoformat()
+    late = live.score_one(doc, truth, sources)
+    doc["issued_utc"] = (gate - timedelta(hours=2)).isoformat()
+    ok = live.score_one(doc, truth, sources)
+    assert late["status"] == "late" and ok["status"] == "scored"
+    assert late["mae_model"] == ok["mae_model"] == 0.5
+    s = live.summary(pd.DataFrame([late, ok]))
+    assert s["days_scored"] == 1 and s["days_late"] == 1
+
+
+def test_issue_tolerates_the_one_hour_the_dst_shift_leaves_empty(sandbox, data):
+    sources = load_sources()
+    dayahead, volumes, consumption = data
+    # Target day 2025-04-04; the five-day settlement lag lands on 2025-03-30,
+    # the 23-hour day, whose nonexistent 02:00 becomes one missing hour.
+    today = date(2025, 4, 3)
+    now = live.gate_closure_utc(today, sources) - timedelta(hours=3)
+    path = live.issue(today, now, dayahead, volumes, consumption, sources)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert len(doc["rows"]) == 24
+    assert all(np.isfinite(r["pred"]) for r in doc["rows"])
+
+
+def test_score_all_waits_for_gate_closure_before_marking_missed(sandbox, data):
+    sources = load_sources()
+    dayahead, volumes, consumption = data
+    last_price_day = dayahead["time_utc"].max().tz_convert(sources.tz).date()
+    issue_day = last_price_day - timedelta(days=3)
+    now = live.gate_closure_utc(issue_day, sources) - timedelta(hours=2)
+    live.issue(issue_day, now, dayahead, volumes, consumption, sources)
+    # Pretend it is the morning of the day after: that day's gate is still open.
+    next_day = issue_day + timedelta(days=1)
+    early = live.gate_closure_utc(next_day, sources) - timedelta(hours=1)
+    written = live.score_all(next_day + timedelta(days=1), dayahead, sources, early)
+    assert [p.stem for p in written] == [issue_day.isoformat()]
+    late = live.gate_closure_utc(next_day, sources)
+    written = live.score_all(next_day + timedelta(days=1), dayahead, sources, late)
+    assert [p.stem for p in written] == [next_day.isoformat()]
+    assert json.loads(written[0].read_text())["status"] == "no_forecast"

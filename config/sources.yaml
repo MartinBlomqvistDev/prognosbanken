@@ -5,6 +5,7 @@
 # public. Conservative where the source carries no publication timestamp.
 
 issue_time_local: "10:00"      # forecasts are issued at this wall-clock time
+gate_closure_local: "12:00"    # day-ahead auction gate closure; nothing issued at or after it counts
 timezone: "Europe/Stockholm"
 area: "SE4"
 history_start: "2021-11-01"    # Nordic single-balance settlement starts here

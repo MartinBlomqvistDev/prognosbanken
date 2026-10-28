@@ -1,0 +1,7 @@
+name = "prognosbanken-trigger"
+main = "worker.js"
+compatibility_date = "2025-10-01"
+workers_dev = false                    # cron only, no public URL
+
+[triggers]
+crons = ["20 7 * * *", "45 13 * * *"]   # UTC: issue before gate closure, score after publication
