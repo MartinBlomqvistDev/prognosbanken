@@ -1,0 +1,12 @@
+{
+ "issue_day": "2026-10-28",
+ "target_day": "2026-10-29",
+ "status": "scored",
+ "hours": 24,
+ "mae_model": 132.594,
+ "mae_persistence": 79.855,
+ "model_beat_persistence": false,
+ "coverage_10_90": 0.083,
+ "truth_mean": 300.104,
+ "scored_utc": "2026-10-28T19:07:25+00:00"
+}
