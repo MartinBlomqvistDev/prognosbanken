@@ -127,10 +127,12 @@ def tails_paragraph(live: dict) -> str:
         f"within an hour of the true peak on {live['peak_hit_rate_model']:.0%} of days against "
         f"persistence's {live['peak_hit_rate_persistence']:.0%}, and the trough on "
         f"{live['trough_hit_rate_model']:.0%} against {live['trough_hit_rate_persistence']:.0%}.{neg} "
-        f"A toy 1 MW, 1 MWh battery cycled once a day on the forecast earned "
-        f"{live['battery_eur_model']:.0f} EUR of the {live['battery_eur_perfect']:.0f} perfect foresight "
-        f"would have ({live['battery_share_of_perfect_model']:.0%}); on yesterday's curve it earned "
-        f"{live['battery_eur_persistence']:.0f} ({live['battery_share_of_perfect_persistence']:.0%}).</p>"
+        f"A toy battery (1 MW, 1 MWh, one cycle a day) scheduled on the forecast earned "
+        f"{live['battery_eur_model']:.0f} EUR. Perfect foresight would have earned "
+        f"{live['battery_eur_perfect']:.0f}, so the forecast captured "
+        f"{live['battery_share_of_perfect_model']:.0%} of it. Scheduled on yesterday's curve it "
+        f"earned {live['battery_eur_persistence']:.0f} "
+        f"({live['battery_share_of_perfect_persistence']:.0%}).</p>"
     )
 
 
@@ -387,8 +389,9 @@ nothing else: no transfer capacities, no outages, no fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
 <li>A weather forecast fresher than the model had. Version 2 uses the 12 UTC run of the day
-before issue, the newest run the archive holds for every day of the backtest, so the live
-forecast and the backtest see the same lead time.</li>
+before issue, the newest run that is certain to be public before the job starts and that the
+archive holds for every day of the backtest, so the live forecast and the backtest see the
+same lead time.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
 carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
 A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status

@@ -2,46 +2,47 @@
 
 Version 1 is a lag-and-calendar model. It knows the price curve of the last
 week and the calendar, and nothing about tomorrow's weather. Version 2 adds
-the inputs a desk looks at, each with an availability rule the leakage test
-can enforce, and is cut as a dated commit so the scorecard can be read in two
-eras. Version 1 keeps issuing until the cut; nothing on the record changes.
+the inputs the market prices on, each with an availability rule the leakage
+test can enforce, and is cut as a dated commit so the scorecard can be read
+in two eras. Version 1 keeps issuing until the cut; nothing on the record changes.
 
 ## Sources verified 2026-10-29
 
 | Source | What | Archive | Availability rule |
 |---|---|---|---|
 | Open-Meteo single runs, ECMWF IFS HRES 9 km | hourly temperature 2 m, wind 10 m and 100 m, wind direction 100 m, precipitation, snowfall, cloud cover, shortwave radiation, at six SE4 points | 00 and 12 UTC runs from 2024-03-14; 06 and 18 UTC only from 2025 | the 12:00 UTC run of day D-1, treated as public 7 hours after initialisation, 19:00 UTC on D-1 |
-| ENTSO-E A44 | day-ahead prices for DK2, SE3, DE-LU, hourly or 15-minute | 2022 onward | 13:00 local on D-1 for delivery day D, the same rule as SE4 |
-| ENTSO-E A72 | weekly reservoir filling, Sweden and Norway, MWh | 2015 onward | 7 days after the week ends |
-| ENTSO-E A69 | day-ahead wind (B19) and solar (B16) generation forecast for SE4, 15-minute | years | unknown before issue time, see below |
-| ENTSO-E A65 | day-ahead total load forecast for SE4, 15-minute | years | unknown before issue time, see below |
+| ENTSO-E A44 | day-ahead prices for DK2, SE3, DE-LU, hourly or 15-minute | fetched from 2024-01 | 13:00 local on D-1 for delivery day D, the same rule as SE4 |
+| ENTSO-E A72 | weekly reservoir filling, Sweden and Norway, MWh | fetched from 2015, verified back to 2022 | 7 days after the week ends |
+| ENTSO-E A69 | day-ahead wind (B19) and solar (B16) generation forecast for SE4, 15-minute | fetched from 2024-01 | not known before issue time, see below |
+| ENTSO-E A65 | day-ahead total load forecast for SE4, 15-minute | fetched from 2024-01 | not known before issue time, see below |
 
 Why the 12 UTC run of the day before, and not the 00 UTC run of the issue
 day: the issue job runs at 07:20 UTC and the archive holds 00 and 12 UTC runs
 for the whole history. The 12 UTC run is on Open-Meteo by about 19:00 UTC, so
 it is public twelve hours before the job starts, and every row in the history
-uses the same lead time, 35 to 59 hours to the target hour. Shorter lead
-would help the forecast; a lead the backtest cannot reproduce would not be
-a forecast.
+uses the same lead time, 34 to 58 hours to the target hour. A fresher run
+would forecast better, but the backtest could not use the same one, and then
+the backtest would say nothing about the live forecast.
 
 Why the ENTSO-E generation and load forecasts are fetched but not used: the
-regulation requires them by 18:00 on the day before delivery, which for
-delivery day D+1 is after our gate closure. Svenska kraftnät may publish
-earlier in practice, and on 2026-10-29 at 13:00 UTC the forecast for D+1 was
-on the platform and the one for D+2 was not. Whether it is there at 07:20 UTC
-is the question. The fetcher records the time each document was first seen,
-so after a few weeks of live fetches the rule is a measurement, not a guess.
-Until then these columns are not joined into the feature table.
+documents carry no publication time. On 2026-10-29 at 13:00 UTC the forecast
+for D+1 was on the platform and the one for D+2 was not, so they appear some
+time during day D, and whether that is before 07:20 UTC is unknown. The
+fetcher records the time each document was first seen, and after a few weeks
+of live fetches that log gives the rule. Until then the columns are stamped
+as public at 18:00 on day D, after gate closure, and are not joined into the
+feature table.
 
 Open-Meteo data is CC BY 4.0 for non-commercial use, 10 000 calls a day, no
 key. The site and README carry the attribution line.
 
-Points (latitude, longitude): Malmö 55.60 13.00; Lillgrund offshore 55.52
-12.78; Kriegers Flak offshore 55.05 13.05; Karlshamn 56.17 14.86; Kalmar
-56.66 16.36; Ljungby inland 56.83 13.94. Two offshore points carry the wind
-that sets DK2 and SE4 together, three coastal towns carry the onshore wind
-and the load, one inland point carries the temperature the heating load
-follows.
+Points (latitude, longitude): Malmö 55.60 13.00; Hanöbukten offshore 55.85
+15.00; Kriegers Flak offshore 55.05 13.05; Karlshamn 56.17 14.86; Kalmar
+56.66 16.36; Ljungby inland 56.83 13.94. Lillgrund was the first choice for
+the southern offshore point, but on the 9 km grid it lands in Malmö's cell.
+Two offshore points carry the wind that sets DK2 and SE4 together, three
+coastal towns carry the onshore wind and the load, one inland point carries
+the temperature the heating load follows.
 
 ## Features added
 
@@ -55,8 +56,8 @@ Neighbour prices: the same hour on day D for DK2, SE3 and DE-LU, and the
 spread of each to SE4's own lag-1 price.
 
 Reservoirs: the latest public weekly filling for Sweden and for Norway, and
-its difference from the mean of the same week number over the archive. The
-second one is the drought signal: a reservoir at 60 % in May and at 60 % in
+its difference from the mean of the same ISO week over the years before it.
+The second one is the drought signal: a reservoir at 60 % in May and at 60 % in
 October are opposite situations.
 
 Everything existing stays. The feature table starts at the first issue day
@@ -81,12 +82,12 @@ bootstrap interval on the difference. Training for the first fold is
 
 - Forecast files carry `"model": "lgbm_l1_conformal_v2"` and the list of
   feature groups. Scorecard files carry the model name. The summary and the
-  page report per model, so the version 1 era and the version 2 era are two
-  rows, never one average.
+  page report per model, so the version 1 era and the version 2 era are
+  separate rows.
 - The daily job fetches the new sources every morning. ENTSO-E needs the
   token as a repository secret, `ENTSOE_TOKEN`.
-- The small raw caches (weather runs, ENTSO-E prices and reservoirs, about
-  10 MB) are committed, so a runner whose cache was lost refetches only the
+- The small raw caches (weather runs, ENTSO-E prices and reservoirs, a few
+  MB) are committed, so a runner whose cache was lost refetches only the
   current month. eSett and the price mirror stay uncommitted as before.
 - Rehearsed in a fresh clone before the merge, like every workflow change.
 

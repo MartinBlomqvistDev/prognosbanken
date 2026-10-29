@@ -86,7 +86,7 @@ sources:
     document_type: "A69"
     process_type: "A01"
     first_day: "2024-01-01"
-    availability: {kind: "published_at_local", day_offset: -1, time: "18:00"}   # the legal deadline; not a feature until the live fetch proves earlier
+    availability: {kind: "published_at_local", day_offset: -1, time: "18:00"}   # after gate closure on purpose: not a feature until the live fetch shows when it appears
     psr_types:
       wind_onshore: "B19"
       solar: "B16"
