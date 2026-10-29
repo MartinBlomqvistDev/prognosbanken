@@ -70,6 +70,19 @@ def run_utc_for(issue_day: date, source: Source) -> datetime:
     )
 
 
+def allowed_run(issue_day: date, source: Source, runs: set) -> datetime | None:
+    """The rule's run for ``issue_day``, or an older one when the archive lacks it."""
+    preferred = run_utc_for(issue_day, source)
+    if preferred in runs:
+        return preferred
+    for hour in range(preferred.hour - 1, -1, -1):
+        candidate = preferred.replace(hour=hour)
+        if candidate in runs:
+            return candidate
+    day_before = preferred - timedelta(days=1)
+    return day_before if day_before in runs else None
+
+
 def parse_openmeteo(
     body: bytes, point_names: list[str], run_utc: datetime
 ) -> pd.DataFrame:
@@ -133,6 +146,10 @@ def fetch_openmeteo_month(
     while day <= last:
         run = datetime(day.year, day.month, day.day, source.run_hour_utc, tzinfo=UTC)
         frame = fetch_openmeteo_run(client, source, run)
+        if frame.empty and source.run_hour_utc:
+            # Two days in the archive have no 12 UTC run; the 00 UTC run of the
+            # same day is older, so using it leaks nothing.
+            frame = fetch_openmeteo_run(client, source, run.replace(hour=0))
         if not frame.empty:
             frames.append(frame)
         time_module.sleep(OPENMETEO_PAUSE_SECONDS)

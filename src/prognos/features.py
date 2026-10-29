@@ -268,14 +268,14 @@ def add_weather(
     initialisation, so one availability column covers each variable.
     """
     from prognos.config import RunLagHours
-    from prognos.inputs import run_utc_for
+    from prognos.inputs import allowed_run
 
     source = sources.sources["openmeteo_ifs"]
     rule = source.availability
     assert isinstance(rule, RunLagHours) and source.variables and source.points
-    runs = pd.to_datetime(
-        pd.Series([run_utc_for(d, source) for d in frame["issue_day"]]), utc=True
-    )
+    archived = {t.to_pydatetime() for t in weather["run_utc"].drop_duplicates()}
+    chosen = {d: allowed_run(d, source, archived) for d in frame["issue_day"].unique()}
+    runs = pd.to_datetime(pd.Series([chosen[d] for d in frame["issue_day"]]), utc=True)
     frame["weather_run_utc"] = runs.to_numpy()
     wide = weather.pivot_table(
         index=["run_utc", "time_utc"],
@@ -286,25 +286,28 @@ def add_weather(
     wide.columns = [f"{WEATHER_SHORT[v]}_{p}" for v, p in wide.columns]
     key = pd.MultiIndex.from_arrays([frame["weather_run_utc"], frame["target_utc"]])
     joined = wide.reindex(key)
-    avail = (frame["weather_run_utc"] + pd.Timedelta(hours=rule.hours)).to_numpy()
+    joined.index = frame.index
+    avail = frame["weather_run_utc"] + pd.Timedelta(hours=rule.hours)
+    new: dict[str, pd.Series] = {}
     for col in joined.columns:
-        frame[col] = joined[col].to_numpy()
-        frame[f"avail_{col}"] = avail
+        new[col] = joined[col]
+        new[f"avail_{col}"] = avail
     points = list(source.points)
     aggregates = {
-        "ws100_mean": frame[[f"ws100_{p}" for p in points]].mean(axis=1),
-        "ws100_max": frame[[f"ws100_{p}" for p in points]].max(axis=1),
-        "t2m_mean": frame[[f"t2m_{p}" for p in points]].mean(axis=1),
-        "rad_mean": frame[[f"rad_{p}" for p in points]].mean(axis=1),
-        "precip_mean": frame[[f"precip_{p}" for p in points]].mean(axis=1),
+        "ws100_mean": joined[[f"ws100_{p}" for p in points]].mean(axis=1),
+        "ws100_max": joined[[f"ws100_{p}" for p in points]].max(axis=1),
+        "t2m_mean": joined[[f"t2m_{p}" for p in points]].mean(axis=1),
+        "rad_mean": joined[[f"rad_{p}" for p in points]].mean(axis=1),
+        "precip_mean": joined[[f"precip_{p}" for p in points]].mean(axis=1),
     }
     for name, values in aggregates.items():
-        frame[name] = values
-        frame[f"avail_{name}"] = avail
+        new[name] = values
+        new[f"avail_{name}"] = avail
     for name in ("ws100_mean", "t2m_mean"):
-        day = frame.groupby("issue_day")[name].transform("mean")
-        frame[f"{name}_day"] = day
-        frame[f"avail_{name}_day"] = avail
+        day = aggregates[name].groupby(frame["issue_day"]).transform("mean")
+        new[f"{name}_day"] = day
+        new[f"avail_{name}_day"] = avail
+    frame = pd.concat([frame, pd.DataFrame(new, index=frame.index)], axis=1)
     return frame.drop(columns=["weather_run_utc"])
 
 

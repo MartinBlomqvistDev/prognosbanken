@@ -14,7 +14,7 @@ from prognos.features import (
     reservoir_table,
     target_frame,
 )
-from prognos.inputs import run_utc_for
+from prognos.inputs import allowed_run, run_utc_for
 from prognos.live import MODEL_NAME, eras, summary
 from tests.test_features import _synthetic
 
@@ -93,6 +93,35 @@ def test_weather_joins_the_run_of_the_day_before_at_the_target_hour(sources):
     assert leakage_violations(frame).empty
 
 
+def test_weather_falls_back_to_an_older_run_of_the_same_day(sources):
+    source = sources.sources["openmeteo_ifs"]
+    first_run = datetime(2025, 6, 1, 12, tzinfo=UTC)
+    weather = _weather(sources, first_run, 5)
+    # Drop the 12 UTC run of 2025-06-02 and add a 00 UTC run of that day.
+    gone = pd.Timestamp("2025-06-02T12:00Z")
+    weather = weather[weather["run_utc"] != gone]
+    older = _weather(sources, datetime(2025, 6, 2, 0, tzinfo=UTC), 1)
+    weather = pd.concat([weather, older], ignore_index=True)
+    archived = {t.to_pydatetime() for t in weather["run_utc"].drop_duplicates()}
+    assert allowed_run(date(2025, 6, 3), source, archived) == datetime(
+        2025, 6, 2, 0, tzinfo=UTC
+    )
+    assert allowed_run(date(2025, 6, 2), source, archived) == datetime(
+        2025, 6, 1, 12, tzinfo=UTC
+    )
+    assert allowed_run(date(2025, 6, 20), source, archived) is None
+    # No run at all on 2025-06-04: the 12 UTC run of 2025-06-03 is the fallback.
+    without = {r for r in archived if r.date() != date(2025, 6, 4)}
+    assert allowed_run(date(2025, 6, 5), source, without) == datetime(
+        2025, 6, 3, 12, tzinfo=UTC
+    )
+    frame = target_frame(date(2025, 6, 3), date(2025, 6, 3), sources)
+    frame = add_weather(frame, weather, sources)
+    assert frame["t2m_malmo"].notna().all()
+    assert frame["avail_t2m_malmo"].iloc[0] == pd.Timestamp("2025-06-02T07:00Z")
+    assert leakage_violations(frame).empty
+
+
 def test_weather_is_missing_when_the_run_is_absent(sources):
     weather = _weather(sources, datetime(2025, 6, 1, 12, tzinfo=UTC), 2)
     frame = target_frame(date(2025, 6, 10), date(2025, 6, 10), sources)
@@ -162,7 +191,8 @@ def test_build_features_v2_starts_at_the_first_issue_day_with_a_run(sources):
     assert leakage_violations(frame).empty
     with_runs = frame[frame["issue_day"] <= date(2025, 6, 4)]
     assert with_runs["t2m_malmo"].notna().all()
-    assert frame[frame["issue_day"] > date(2025, 6, 4)]["t2m_malmo"].isna().all()
+    # The day after the last run still gets that run as fallback; later days nothing.
+    assert frame[frame["issue_day"] > date(2025, 6, 5)]["t2m_malmo"].isna().all()
     assert {"price_dk2_lag1d", "res_se_anom", "ws100_max"} <= set(frame.columns)
 
 
