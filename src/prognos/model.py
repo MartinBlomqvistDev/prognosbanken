@@ -19,6 +19,7 @@ import pandas as pd
 
 from prognos.baselines import BOOTSTRAP_SAMPLES, RANDOM_SEED, daily_errors
 from prognos.fetch import next_month
+from prognos.metrics import day_metrics, tail_summary
 
 QUANTILES = (0.1, 0.5, 0.9)
 MIN_TRAIN_DAYS = 365
@@ -216,6 +217,13 @@ def score_predictions(
             )
             for q in QUANTILES
         }
+        days = pd.DataFrame(
+            [
+                day_metrics(day[target], day["pred"], day[f"{target}_lag1d"])
+                for _, day in seg.sort_values("target_utc").groupby("issue_day")
+            ]
+        )
+        tails = tail_summary(days)
         rows.append(
             {
                 "segment": segment,
@@ -229,6 +237,13 @@ def score_predictions(
                 "skill_ci_high": hi,
                 "coverage_10_90": float(covered),
                 **pin,
+                **{
+                    k: v
+                    for k, v in tails.items()
+                    if k.startswith(
+                        ("peak_hit_rate", "trough_hit_rate", "neg_", "battery_")
+                    )
+                },
             }
         )
     return pd.DataFrame(rows)

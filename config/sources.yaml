@@ -6,6 +6,7 @@
 
 issue_time_local: "10:00"      # forecasts are issued at this wall-clock time
 gate_closure_local: "12:00"    # day-ahead auction gate closure; nothing issued at or after it counts
+model_version: 1               # 1: lags and calendar; 2: adds the forecast inputs below
 timezone: "Europe/Stockholm"
 area: "SE4"
 history_start: "2021-11-01"    # Nordic single-balance settlement starts here
@@ -40,3 +41,64 @@ sources:
     first_day: "2025-03-04"
     availability: {kind: "publication_column", column: "Publiceringstidpunkt"}
     note: "mFRR energy activation market, hourly rows per area, publication time per row."
+
+  # Version 2 inputs. Verified by live requests on 2026-10-29; see PLAN_V2.md.
+  openmeteo_ifs:
+    url: "https://single-runs-api.open-meteo.com/v1/forecast"
+    model: "ecmwf_ifs"
+    run_hour_utc: 12
+    run_day_offset: -1            # the 12 UTC run of the day before issue
+    forecast_days: 3
+    first_day: "2024-03-14"       # first archived IFS run
+    availability: {kind: "run_lag_hours", hours: 7}   # on Open-Meteo by about 19:00 UTC
+    variables: [temperature_2m, wind_speed_10m, wind_speed_100m, wind_direction_100m,
+                precipitation, snowfall, cloud_cover, shortwave_radiation]
+    points:
+      malmo: {lat: 55.60, lon: 13.00}
+      hanobukten: {lat: 55.85, lon: 15.00}     # offshore east
+      kriegers_flak: {lat: 55.05, lon: 13.05}  # offshore south, shared with DK2
+      karlshamn: {lat: 56.17, lon: 14.86}
+      kalmar: {lat: 56.66, lon: 16.36}
+      ljungby: {lat: 56.83, lon: 13.94}        # inland
+    note: "ECMWF IFS HRES 9 km, one archived run per day, six points. CC BY 4.0, non-commercial."
+  entsoe_dayahead_prices:
+    url: "https://web-api.tp.entsoe.eu/api"
+    document_type: "A44"
+    first_day: "2024-01-01"
+    availability: {kind: "published_at_local", day_offset: -1, time: "13:00"}
+    zones:
+      DK2: "10YDK-2--------M"
+      SE3: "10Y1001A1001A46L"
+      DE_LU: "10Y1001A1001A82H"
+    note: "Neighbour day-ahead prices, EUR/MWh, hourly or 15-minute."
+  entsoe_reservoir:
+    url: "https://web-api.tp.entsoe.eu/api"
+    document_type: "A72"
+    process_type: "A16"
+    first_day: "2015-01-01"
+    availability: {kind: "lag_hours", hours: 168}   # the week after the week it covers
+    zones:
+      SE: "10YSE-1--------K"
+      "NO": "10YNO-0--------C"
+    note: "Weekly reservoir filling, MWh."
+  entsoe_generation_forecast:
+    url: "https://web-api.tp.entsoe.eu/api"
+    document_type: "A69"
+    process_type: "A01"
+    first_day: "2024-01-01"
+    availability: {kind: "published_at_local", day_offset: -1, time: "18:00"}   # the legal deadline; not a feature until the live fetch proves earlier
+    psr_types:
+      wind_onshore: "B19"
+      solar: "B16"
+    zones:
+      SE4: "10Y1001A1001A47J"
+    note: "Day-ahead wind and solar generation forecast for SE4, 15-minute. Fetched to record when it appears."
+  entsoe_load_forecast:
+    url: "https://web-api.tp.entsoe.eu/api"
+    document_type: "A65"
+    process_type: "A01"
+    first_day: "2024-01-01"
+    availability: {kind: "published_at_local", day_offset: -1, time: "18:00"}   # as above
+    zones:
+      SE4: "10Y1001A1001A47J"
+    note: "Day-ahead total load forecast for SE4, 15-minute. Fetched to record when it appears."

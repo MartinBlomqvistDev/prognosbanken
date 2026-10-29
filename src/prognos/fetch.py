@@ -18,6 +18,7 @@ import httpx
 import pandas as pd
 
 from prognos.config import Source, Sources
+from prognos.inputs import fetch_entsoe_month, fetch_openmeteo_month, keep_first_seen
 from prognos.models import (
     DAYAHEAD_PRICES,
     ESETT_CONSUMPTION,
@@ -273,6 +274,12 @@ def fetch_source(
                 frame = fetch_dayahead_month(source, month, sources.area, today)
             elif name == "mimer_mfrr_energy":
                 frame = fetch_mimer_month(client, source, month, sources.tz)
+            elif name.startswith("openmeteo_"):
+                frame = fetch_openmeteo_month(client, source, month, today)
+            elif name.startswith("entsoe_"):
+                old = pd.read_parquet(path) if path.exists() else None
+                frame = fetch_entsoe_month(client, source, month, datetime.now(UTC))
+                frame = keep_first_seen(frame, old)
             else:
                 raise ValueError(f"no fetcher for source {name}")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -289,7 +296,19 @@ def load_source(name: str) -> pd.DataFrame:
     if not frames:
         return pd.DataFrame()
     frame = pd.concat(frames, ignore_index=True)
-    keys = ["time_utc", "area"] if "area" in frame.columns else ["time_utc"]
+    keys = [
+        c
+        for c in (
+            "run_utc",
+            "point",
+            "zone",
+            "psr_type",
+            "resolution_minutes",
+            "area",
+            "time_utc",
+        )
+        if c in frame.columns
+    ]
     return (
         frame.drop_duplicates(keys, keep="last")
         .sort_values(keys)

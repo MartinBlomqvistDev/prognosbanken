@@ -51,7 +51,12 @@ jobs:
           fi
 
       - name: Fetch
-        run: uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: >
+          uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
+          openmeteo_ifs entsoe_dayahead_prices entsoe_reservoir
+          entsoe_generation_forecast entsoe_load_forecast
 
       - name: Issue today's forecast
         if: steps.which.outputs.job == 'issue'
@@ -67,7 +72,7 @@ jobs:
         run: |
           git config user.name "MartinBlomqvistDev"
           git config user.email "cm.blomqvist@gmail.com"
-          git add forecasts scorecard docs
+          git add forecasts scorecard docs results/forecast_publication.csv
           if git diff --cached --quiet; then
             echo "nothing to commit"
           else

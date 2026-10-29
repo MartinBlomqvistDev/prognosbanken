@@ -25,6 +25,13 @@ def main() -> None:
     sources = load_sources()
     now = datetime.now(UTC)
     today = args.today or now.astimezone(sources.tz).date()
+    inputs = None
+    if sources.model_version == 2:
+        inputs = {
+            "weather": load_source("openmeteo_ifs"),
+            "neighbours": load_source("entsoe_dayahead_prices"),
+            "reservoir": load_source("entsoe_reservoir"),
+        }
     try:
         path = issue(
             today,
@@ -33,6 +40,7 @@ def main() -> None:
             load_source("esett_volumes"),
             load_source("esett_consumption"),
             sources,
+            inputs,
         )
     except (FileExistsError, LateIssueError) as exc:
         print(f"not issued: {exc}")

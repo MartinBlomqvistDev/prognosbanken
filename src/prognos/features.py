@@ -15,6 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import holidays
+import numpy as np
 import pandas as pd
 
 from prognos.config import LagHours, PublishedAtLocal, Sources
@@ -22,6 +23,7 @@ from prognos.config import LagHours, PublishedAtLocal, Sources
 FEATURES_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "features" / "features.parquet"
 )
+FEATURES_PATH_V2 = FEATURES_PATH.with_name("features_v2.parquet")
 
 TARGETS = ("price", "wind", "consumption")
 PRICE_LAG_DAYS = (1, 2, 3, 6, 7)
@@ -239,3 +241,162 @@ def leakage_violations(frame: pd.DataFrame) -> pd.DataFrame:
                 )
             )
     return pd.concat(bad, ignore_index=True) if bad else pd.DataFrame()
+
+
+# Version 2 inputs: forecast runs, neighbour prices, reservoirs
+
+WEATHER_SHORT = {
+    "temperature_2m": "t2m",
+    "wind_speed_10m": "ws10",
+    "wind_speed_100m": "ws100",
+    "wind_direction_100m": "wd100",
+    "precipitation": "precip",
+    "snowfall": "snow",
+    "cloud_cover": "cloud",
+    "shortwave_radiation": "rad",
+}
+RESERVOIR_LAG_DAYS = 14  # a week ends 7 days after it starts and is public 7 days later
+
+
+def add_weather(
+    frame: pd.DataFrame, weather: pd.DataFrame, sources: Sources
+) -> pd.DataFrame:
+    """Join the allowed run at every target hour, one column per variable and point.
+
+    The run for issue day D is fixed by the source rule (the 12 UTC run of D-1)
+    and every value from it becomes public ``run_lag_hours`` after
+    initialisation, so one availability column covers each variable.
+    """
+    from prognos.config import RunLagHours
+    from prognos.inputs import run_utc_for
+
+    source = sources.sources["openmeteo_ifs"]
+    rule = source.availability
+    assert isinstance(rule, RunLagHours) and source.variables and source.points
+    runs = pd.to_datetime(
+        pd.Series([run_utc_for(d, source) for d in frame["issue_day"]]), utc=True
+    )
+    frame["weather_run_utc"] = runs.to_numpy()
+    wide = weather.pivot_table(
+        index=["run_utc", "time_utc"],
+        columns="point",
+        values=source.variables,
+        aggfunc="first",
+    )
+    wide.columns = [f"{WEATHER_SHORT[v]}_{p}" for v, p in wide.columns]
+    key = pd.MultiIndex.from_arrays([frame["weather_run_utc"], frame["target_utc"]])
+    joined = wide.reindex(key)
+    avail = (frame["weather_run_utc"] + pd.Timedelta(hours=rule.hours)).to_numpy()
+    for col in joined.columns:
+        frame[col] = joined[col].to_numpy()
+        frame[f"avail_{col}"] = avail
+    points = list(source.points)
+    aggregates = {
+        "ws100_mean": frame[[f"ws100_{p}" for p in points]].mean(axis=1),
+        "ws100_max": frame[[f"ws100_{p}" for p in points]].max(axis=1),
+        "t2m_mean": frame[[f"t2m_{p}" for p in points]].mean(axis=1),
+        "rad_mean": frame[[f"rad_{p}" for p in points]].mean(axis=1),
+        "precip_mean": frame[[f"precip_{p}" for p in points]].mean(axis=1),
+    }
+    for name, values in aggregates.items():
+        frame[name] = values
+        frame[f"avail_{name}"] = avail
+    for name in ("ws100_mean", "t2m_mean"):
+        day = frame.groupby("issue_day")[name].transform("mean")
+        frame[f"{name}_day"] = day
+        frame[f"avail_{name}_day"] = avail
+    return frame.drop(columns=["weather_run_utc"])
+
+
+def add_neighbour_prices(
+    frame: pd.DataFrame, prices: pd.DataFrame, sources: Sources
+) -> pd.DataFrame:
+    """Same-hour day D prices of the neighbour zones, and their spread to SE4's."""
+    for zone, series in prices.groupby("zone"):
+        hourly = (
+            series.set_index("time_utc")["value"].sort_index().resample("1h").mean()
+        )
+        name = f"price_{zone.lower()}"
+        frame = add_lagged(
+            frame,
+            hourly,
+            name,
+            (1,),
+            lambda at: dayahead_available_utc(at, sources),
+            sources.tz,
+        )
+        frame[f"{name}_spread_lag1d"] = frame[f"{name}_lag1d"] - frame["price_lag1d"]
+        frame[f"avail_{name}_spread_lag1d"] = frame[
+            [f"avail_{name}_lag1d", "avail_price_lag1d"]
+        ].max(axis=1)
+    return frame
+
+
+def reservoir_table(reservoir: pd.DataFrame) -> pd.DataFrame:
+    """Weekly fillings and the mean of the same ISO week over strictly earlier years."""
+    table = reservoir[["time_utc", "zone", "value"]].copy()
+    iso = table["time_utc"].dt.isocalendar()
+    table["year"] = iso["year"].astype(int)
+    table["week"] = iso["week"].astype(int)
+    table = table.sort_values(["zone", "week", "year"])
+    group = table.groupby(["zone", "week"])["value"]
+    prior_sum = group.cumsum() - table["value"]
+    prior_count = group.cumcount()
+    table["prior_mean"] = prior_sum / prior_count.replace(0, np.nan)
+    table["available_utc"] = table["time_utc"] + pd.Timedelta(days=RESERVOIR_LAG_DAYS)
+    return table.sort_values(["zone", "time_utc"]).reset_index(drop=True)
+
+
+def add_reservoirs(
+    frame: pd.DataFrame, reservoir: pd.DataFrame, sources: Sources
+) -> pd.DataFrame:
+    """Latest public weekly filling per zone and its deviation from earlier years."""
+    table = reservoir_table(reservoir)
+    for zone, weeks in table.groupby("zone"):
+        weeks = weeks.sort_values("available_utc")
+        latest = pd.merge_asof(
+            frame[["issue_utc"]].reset_index(),
+            weeks[["available_utc", "value", "prior_mean"]],
+            left_on="issue_utc",
+            right_on="available_utc",
+            direction="backward",
+        ).set_index("index")
+        name = f"res_{zone.lower()}"
+        frame[name] = latest["value"].to_numpy()
+        frame[f"avail_{name}"] = latest["available_utc"].to_numpy()
+        frame[f"{name}_anom"] = (latest["value"] - latest["prior_mean"]).to_numpy()
+        frame[f"avail_{name}_anom"] = latest["available_utc"].to_numpy()
+    return frame
+
+
+def build_features_v2(
+    dayahead: pd.DataFrame,
+    volumes: pd.DataFrame,
+    consumption: pd.DataFrame,
+    weather: pd.DataFrame,
+    neighbours: pd.DataFrame,
+    reservoir: pd.DataFrame,
+    sources: Sources,
+    start: date | None = None,
+    end: date | None = None,
+) -> pd.DataFrame:
+    """Version 1 features plus the forecast inputs, from the first day with a run."""
+    from prognos.inputs import run_utc_for
+
+    source = sources.sources["openmeteo_ifs"]
+    first_run = weather["run_utc"].min()
+    first_issue = first_run.date() - timedelta(days=source.run_day_offset or 0)
+    while run_utc_for(first_issue, source) < first_run:
+        first_issue += timedelta(days=1)
+    frame = build_features(
+        dayahead,
+        volumes,
+        consumption,
+        sources,
+        start=max(start or first_issue, first_issue),
+        end=end,
+    )
+    frame = add_weather(frame, weather, sources)
+    frame = add_neighbour_prices(frame, neighbours, sources)
+    frame = add_reservoirs(frame, reservoir, sources)
+    return frame

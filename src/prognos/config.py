@@ -5,6 +5,7 @@ interval is treated as public, and the leakage test in the feature step
 enforces it over every row.
 """
 
+import os
 from datetime import date, time
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,9 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "sources.yaml"
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = ROOT / "config" / "sources.yaml"
+ENV_PATH = ROOT / ".env"
 
 
 class _Strict(BaseModel):
@@ -42,7 +45,19 @@ class PublicationColumn(_Strict):
     column: str = Field(min_length=1)
 
 
-Availability = LagHours | PublishedAtLocal | PublicationColumn
+class RunLagHours(_Strict):
+    """Public a fixed number of hours after a forecast run's initialisation."""
+
+    kind: Literal["run_lag_hours"]
+    hours: float = Field(ge=0)
+
+
+Availability = LagHours | PublishedAtLocal | PublicationColumn | RunLagHours
+
+
+class Point(_Strict):
+    lat: float
+    lon: float
 
 
 class Source(_Strict):
@@ -53,11 +68,24 @@ class Source(_Strict):
     resolution_minutes: int | None = Field(default=None, gt=0)
     first_day: date | None = None
     constraint_area_id: int | None = None
+    # Open-Meteo single runs
+    model: str | None = None
+    run_hour_utc: int | None = Field(default=None, ge=0, le=23)
+    run_day_offset: int | None = Field(default=None, le=0)
+    forecast_days: int | None = Field(default=None, gt=0)
+    points: dict[str, Point] | None = None
+    variables: list[str] | None = None
+    # ENTSO-E
+    document_type: str | None = None
+    process_type: str | None = None
+    psr_types: dict[str, str] | None = None
+    zones: dict[str, str] | None = None
 
 
 class Sources(_Strict):
     issue_time_local: time
     gate_closure_local: time
+    model_version: int = Field(ge=1)
     timezone: str = Field(min_length=1)
     area: str = Field(min_length=1)
     history_start: date
@@ -66,6 +94,18 @@ class Sources(_Strict):
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+
+def load_env(path: Path = ENV_PATH) -> None:
+    """Put ``KEY=VALUE`` lines of ``.env`` into the environment, never overriding."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"'))
 
 
 def load_sources(path: Path = CONFIG_PATH) -> Sources:

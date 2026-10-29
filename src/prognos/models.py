@@ -94,8 +94,32 @@ class MfrrEnergyRow(_Row):
     _q = field_validator("published_utc")(_require_utc)
 
 
+class OpenMeteoLocation(_Row):
+    """One location of a multi-location Open-Meteo reply; ``hourly`` has the series."""
+
+    latitude: float
+    longitude: float
+    hourly: dict[str, list[float | None] | list[str]]
+
+
+class EntsoeRow(_Row):
+    """One interval of one ENTSO-E time series for one zone."""
+
+    time_utc: datetime
+    zone: str = Field(min_length=2)
+    psr_type: str | None
+    resolution_minutes: int = Field(gt=0)
+    value: float
+    first_seen_utc: datetime
+
+    _t = field_validator("time_utc")(_require_utc)
+    _s = field_validator("first_seen_utc")(_require_utc)
+
+
 ESETT_PRICES = TypeAdapter(list[EsettPrice])
 ESETT_VOLUMES = TypeAdapter(list[EsettVolume])
 ESETT_CONSUMPTION = TypeAdapter(list[EsettConsumption])
 DAYAHEAD_PRICES = TypeAdapter(list[DayAheadPrice])
 MFRR_ROWS = TypeAdapter(list[MfrrEnergyRow])
+OPENMETEO_LOCATIONS = TypeAdapter(list[OpenMeteoLocation])
+ENTSOE_ROWS = TypeAdapter(list[EntsoeRow])

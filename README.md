@@ -135,6 +135,25 @@ Nothing is ever rewritten. Summaries are recomputed from the files. The page is
 served from `docs/` by GitHub Pages once the repository is public; on a private
 repository it is only a committed file.
 
+The page shows tomorrow's forecast while the auction is still open: the curve,
+the 10 to 90 band, yesterday's curve beside it, and the five features that
+moved the forecast most, as LightGBM's mean contribution over the 24 hours.
+The forecast file carries the same list, so the reasons are timestamped with
+the numbers.
+
+Beside MAE, every scored day records what MAE hides: whether the model placed
+the day's peak and trough within an hour of the truth, whether it called the
+hours that cleared below zero, and what a toy battery (1 MW, 1 MWh, one cycle
+a day, 90 % round trip) earned when scheduled on the forecast, on yesterday's
+curve, and with perfect foresight. Persistence is reported on every one of
+them.
+
+Written before the first 30 days are in, so the number cannot be read either
+way afterwards: version 1 counts as better than persistence only if the 95 %
+bootstrap interval of its skill over the first 30 scored days excludes zero.
+If it does not, the page says so and the version 2 cut is reported against
+persistence, not against version 1.
+
 Running cost: zero. Every source is keyless and free, state lives in the repo,
 the runner is GitHub's and the trigger is on Cloudflare's free plan.
 

@@ -7,14 +7,131 @@ a section on what the page does not show. Reads only committed files:
 
 import argparse
 import html
+import json
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from prognos.live import ROOT, load_scorecard, summary
+from prognos.live import FORECASTS_DIR, ROOT, load_scorecard, summary
 
 DOCS = ROOT / "docs"
 RESULTS = ROOT / "results"
+TZ = ZoneInfo("Europe/Stockholm")
+
+
+def latest_forecast() -> dict | None:
+    files = sorted(FORECASTS_DIR.glob("*.json"))
+    if not files:
+        return None
+    return json.loads(files[-1].read_text(encoding="utf-8"))
+
+
+def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
+    """Tomorrow's curve: point forecast, 10 to 90 band, persistence dashed."""
+    rows = pd.DataFrame(document["rows"])
+    n = len(rows)
+    lo = min(rows["q10"].min(), rows["persistence"].min(), 0.0)
+    hi = max(rows["q90"].max(), rows["persistence"].max()) * 1.05 or 1.0
+    pad_l, pad_r, pad_t, pad_b = 44, 8, 8, 24
+
+    def x(i: int) -> float:
+        return pad_l + i * (width - pad_l - pad_r) / max(n - 1, 1)
+
+    def y(v: float) -> float:
+        return pad_t + (hi - v) / (hi - lo) * (height - pad_t - pad_b)
+
+    def path(col: str) -> str:
+        return " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(rows[col]))
+
+    band = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(rows["q90"]))
+    band += " " + " ".join(
+        f"{x(i):.1f},{y(v):.1f}" for i, v in reversed(list(enumerate(rows["q10"])))
+    )
+    hours = pd.to_datetime(rows["target_utc"]).dt.tz_convert(TZ).dt.hour
+    ticks = "".join(
+        f'<text class="tick" x="{x(i):.1f}" y="{height - 6}" text-anchor="middle">{h:02d}</text>'
+        for i, h in enumerate(hours)
+        if h % 3 == 0
+    )
+    grid = ""
+    for frac in (0.0, 0.5, 1.0):
+        v = lo + (hi - lo) * frac
+        grid += (
+            f'<line class="grid" x1="{pad_l}" x2="{width - pad_r}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
+            f'<text class="tick" x="{pad_l - 6}" y="{y(v) + 4:.1f}" text-anchor="end">{v:.0f}</text>'
+        )
+    zero = ""
+    if lo < 0 < hi:
+        zero = f'<line class="grid" x1="{pad_l}" x2="{width - pad_r}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke-dasharray="2 2"/>'
+    return (
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Tomorrow\'s forecast, 10 to 90 band and persistence">'
+        f"{grid}{zero}"
+        f'<polygon points="{band}" class="band"/>'
+        f'<polyline points="{path("persistence")}" class="persistence"/>'
+        f'<polyline points="{path("pred")}" class="model"/>'
+        f"{ticks}</svg>"
+    )
+
+
+def forecast_section(document: dict | None, today_local) -> str:
+    if document is None:
+        return "<p>No forecast issued yet.</p>"
+    target = document["target_day"]
+    issued = document["issued_utc"][:16].replace("T", " ")
+    status = (
+        "The auction for this day has not cleared yet."
+        if target > today_local.isoformat()
+        else "Already scored; the next forecast is issued at 07:20 UTC."
+    )
+    drivers = document.get("drivers", [])
+    driver_items = "".join(
+        f"<li><code>{html.escape(d['feature'])}</code> {d['mean_contribution']:+.1f}</li>"
+        for d in drivers
+        if d["feature"] != "base"
+    )
+    base = next(
+        (d["mean_contribution"] for d in drivers if d["feature"] == "base"), None
+    )
+    driver_html = ""
+    if driver_items:
+        driver_html = (
+            f"<p>What moved it, mean EUR/MWh over the day from a base of {base:.0f}:</p>"
+            f'<ul class="drivers">{driver_items}</ul>'
+        )
+    mean_pred = pd.DataFrame(document["rows"])["pred"].mean()
+    return f"""<p class="lead">Forecast for {target}, issued {issued} UTC, model
+<code>{html.escape(document["model"])}</code>. Mean {mean_pred:.0f} EUR/MWh over the day. {status}</p>
+<p class="legend"><span><i style="border-color: var(--model)"></i>forecast</span>
+<span><i style="border-color: var(--band); border-top-width: 8px"></i>10 to 90</span>
+<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>yesterday's curve</span>
+<span class="muted">EUR/MWh by local hour</span></p>
+{svg_forecast(document)}
+{driver_html}
+<p class="muted">sha256 of the rows: <code>{document["rows_sha256"][:16]}…</code>; the commit that
+added <code>forecasts/{document["issue_day"]}.json</code> is the timestamp.</p>"""
+
+
+def tails_paragraph(live: dict) -> str:
+    if not live.get("days_with_tail_metrics"):
+        return ""
+    neg = ""
+    if live.get("neg_hours_truth"):
+        neg = (
+            f" Of {live['neg_hours_truth']} hours that cleared below zero, the model called "
+            f"{live['neg_recall_model']:.0%} and persistence {live['neg_recall_persistence']:.0%}."
+        )
+    return (
+        f"<p>What MAE hides, over {live['days_with_tail_metrics']} days: the model put the day's peak "
+        f"within an hour of the true peak on {live['peak_hit_rate_model']:.0%} of days against "
+        f"persistence's {live['peak_hit_rate_persistence']:.0%}, and the trough on "
+        f"{live['trough_hit_rate_model']:.0%} against {live['trough_hit_rate_persistence']:.0%}.{neg} "
+        f"A toy 1 MW, 1 MWh battery cycled once a day on the forecast earned "
+        f"{live['battery_eur_model']:.0f} EUR of the {live['battery_eur_perfect']:.0f} perfect foresight "
+        f"would have ({live['battery_share_of_perfect_model']:.0%}); on yesterday's curve it earned "
+        f"{live['battery_eur_persistence']:.0f} ({live['battery_share_of_perfect_persistence']:.0%}).</p>"
+    )
 
 
 def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
@@ -74,6 +191,56 @@ def render() -> str:
     backtest = pd.read_csv(RESULTS / "backtest.csv")
     bt_all = backtest[backtest["segment"] == "all"].iloc[0]
     built = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    forecast_html = forecast_section(latest_forecast(), datetime.now(TZ).date())
+    tails_html = tails_paragraph(live)
+    bt_tails = ""
+    if "peak_hit_rate_model" in backtest.columns:
+        bt_tails = (
+            f" Peak hour within an hour: model {bt_all['peak_hit_rate_model']:.0%}, persistence "
+            f"{bt_all['peak_hit_rate_persistence']:.0%}. The toy battery captured "
+            f"{bt_all['battery_share_of_perfect_model']:.0%} of perfect foresight's value on the "
+            f"forecast against {bt_all['battery_share_of_perfect_persistence']:.0%} on yesterday's curve."
+        )
+    eras_html = ""
+    if len(live["eras"]) > 1:
+        eras_html = (
+            "<p>The record has more than one model version. Each is scored on its own days "
+            "and never averaged with the other.</p>"
+            + table(
+                pd.DataFrame(live["eras"]).round(3),
+                [
+                    "model",
+                    "first_issue_day",
+                    "last_issue_day",
+                    "days_scored",
+                    "mae_model",
+                    "mae_persistence",
+                    "skill_vs_persistence",
+                    "coverage_10_90",
+                ],
+            )
+        )
+    v2_html = ""
+    compare_path = RESULTS / "backtest_compare.csv"
+    if (RESULTS / "backtest_v2.csv").exists() and compare_path.exists():
+        bt2 = pd.read_csv(RESULTS / "backtest_v2.csv")
+        bt2_all = bt2[bt2["segment"] == "all"].iloc[0]
+        cmp = pd.read_csv(compare_path).iloc[0]
+        v2_html = f"""
+<h2>Backtest, version 2: forecast inputs</h2>
+<p>Same rolling monthly retrain and the same test days, with the ECMWF IFS run of the
+day before issue at six points in SE4 (temperature, wind at 10 and 100 m, precipitation,
+snow, cloud, radiation), the neighbour zones' day-ahead prices for the issue day and the
+weekly Nordic reservoir levels joined as features, each with its own availability stamp.
+Model MAE {bt2_all["mae_model"]:.1f} against persistence {bt2_all["mae_persistence"]:.1f} EUR/MWh,
+skill {bt2_all["skill_vs_persistence"]:.3f} ({bt2_all["skill_ci_low"]:.3f} to
+{bt2_all["skill_ci_high"]:.3f}). Against version 1 on the same {int(cmp["days"])} days:
+MAE {cmp["mae_v2"]:.1f} against {cmp["mae_v1"]:.1f}, a {cmp["skill_v2_vs_v1"]:.0%} reduction
+with a 95&nbsp;% interval of {cmp["skill_ci_low"]:.0%} to {cmp["skill_ci_high"]:.0%},
+better on {int(cmp["days_v2_better"])} of {int(cmp["days"])} days.
+The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.</p>
+<details><summary>Version 2 backtest by segment</summary>{table(bt2.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+"""
 
     if live["days_scored"]:
         headline = (
@@ -164,15 +331,16 @@ def render() -> str:
 <title>Prognosbanken SE4</title>
 <style>
 :root {{ --bg: #ffffff; --fg: #1b1b1b; --muted: #6b6b6b; --grid: #e4e4e4;
-  --model: #1f5fbf; --persistence: #b45309; }}
+  --model: #1f5fbf; --persistence: #b45309; --band: #d6e3f7; }}
 @media (prefers-color-scheme: dark) {{ :root {{ --bg: #121212; --fg: #e8e8e8;
-  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #f0a04b; }} }}
+  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #f0a04b; --band: #233a5e; }} }}
 body {{ background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
   margin: 0 auto; max-width: 760px; padding: 24px 16px; }}
 h1 {{ font-size: 1.6rem; margin: 0 0 4px; }} h2 {{ font-size: 1.15rem; margin-top: 32px; }}
 p.lead {{ font-size: 1.05rem; }} .muted {{ color: var(--muted); }}
 svg {{ width: 100%; height: auto; display: block; margin: 12px 0; }}
 .model {{ fill: none; stroke: var(--model); stroke-width: 2; }}
+.band {{ fill: var(--band); stroke: none; }} ul.drivers {{ columns: 2; font-size: 0.9rem; }}
 .persistence {{ fill: none; stroke: var(--persistence); stroke-width: 2; stroke-dasharray: 4 3; }}
 .grid {{ stroke: var(--grid); stroke-width: 1; }} .tick {{ fill: var(--muted); font-size: 11px; }}
 table {{ border-collapse: collapse; width: 100%; font-size: 0.9rem; }}
@@ -188,14 +356,19 @@ details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right
 issued every morning before the auction, scored against yesterday's curve when the result
 is published, on a record that is never edited. Built {built}.</p>
 
+<h2>Tomorrow</h2>
+{forecast_html}
+
 <h2>Live record</h2>
 <p class="lead">{headline}</p>
+{tails_html}
 <p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
 <span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
 <span class="muted">daily mean absolute error, EUR/MWh</span></p>
 {svg_lines(scored)}
 {missed_html}
 {late_html}
+{eras_html}
 <details><summary>Every scored day</summary>{live_table}</details>
 
 <h2>Backtest, before any live day</h2>
@@ -203,24 +376,27 @@ is published, on a record that is never edited. Built {built}.</p>
 Model MAE {bt_all["mae_model"]:.1f} against persistence {bt_all["mae_persistence"]:.1f} EUR/MWh,
 skill {bt_all["skill_vs_persistence"]:.3f} with a 95&nbsp;% interval of
 {bt_all["skill_ci_low"]:.3f} to {bt_all["skill_ci_high"]:.3f} on the paired daily difference.
-The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against a target of 80&nbsp;%.</p>
+The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against a target of 80&nbsp;%.{bt_tails}</p>
 <details><summary>Backtest by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
-
+{v2_html}
 <h2>What this page does not show</h2>
 <ul>
-<li>Any weather. The model uses only past prices, past settled production and consumption,
-and the calendar. The gap to a trading desk is the wind, load and transfer-capacity forecasts.</li>
+<li>Version 1 knows no weather: past prices, past settled production and consumption, and the
+calendar. Version 2 adds a weather forecast run, neighbour prices and reservoir levels, and
+nothing else: no transfer capacities, no outages, no fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
-<li>The backtest's weather honesty. It has none to be honest about, since it uses no weather;
-once forecast features are added, backtest and live skill will be reported side by side.</li>
+<li>A weather forecast fresher than the model had. Version 2 uses the 12 UTC run of the day
+before issue, the newest run the archive holds for every day of the backtest, so the live
+forecast and the backtest see the same lead time.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
 carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
 A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
 late and counts for nothing.</li>
 </ul>
-<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät. Code and every
-forecast ever issued: the repository this page is served from.</p>
+<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät, ENTSO-E
+Transparency Platform. Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>
+(CC BY 4.0). Code and every forecast ever issued: the repository this page is served from.</p>
 </body>
 </html>
 """

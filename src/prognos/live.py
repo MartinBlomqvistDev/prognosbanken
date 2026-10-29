@@ -23,14 +23,34 @@ from pathlib import Path
 import pandas as pd
 
 from prognos.config import Sources
-from prognos.features import build_features, hourly_price, leakage_violations
+from prognos.features import (
+    build_features,
+    build_features_v2,
+    hourly_price,
+    leakage_violations,
+)
+from prognos.metrics import day_metrics, tail_summary
 from prognos.model import add_derived, feature_columns, fit
 
 ROOT = Path(__file__).resolve().parents[2]
 FORECASTS_DIR = ROOT / "forecasts"
 SCORECARD_DIR = ROOT / "scorecard"
-MODEL_NAME = "lgbm_l1_conformal"
+MODEL_NAMES = {1: "lgbm_l1_conformal", 2: "lgbm_l1_conformal_v2"}
+MODEL_NAME = MODEL_NAMES[1]
+FEATURE_GROUPS = {
+    1: ["calendar", "price_lags", "settlement_lags", "day_shape"],
+    2: [
+        "calendar",
+        "price_lags",
+        "settlement_lags",
+        "day_shape",
+        "ifs_run_12utc_d-1",
+        "neighbour_prices",
+        "reservoirs",
+    ],
+}
 TARGET = "price"
+DRIVERS_SHOWN = 5
 
 
 class LateIssueError(RuntimeError):
@@ -64,8 +84,12 @@ def issue(
     volumes: pd.DataFrame,
     consumption: pd.DataFrame,
     sources: Sources,
+    inputs: dict[str, pd.DataFrame] | None = None,
 ) -> Path:
     """Fit on every issue day before ``today`` and write today's forecast.
+
+    ``sources.model_version`` picks the feature table. Version 2 needs
+    ``inputs`` with the frames ``weather``, ``neighbours`` and ``reservoir``.
 
     Raises:
         FileExistsError: If a forecast for ``today`` already exists.
@@ -81,7 +105,22 @@ def issue(
             f"{now_utc.astimezone(UTC):%Y-%m-%d %H:%M} UTC is past gate closure "
             f"{gate:%H:%M} UTC for {today}; not issued"
         )
-    frame = build_features(dayahead, volumes, consumption, sources, end=today)
+    version = sources.model_version
+    if version == 1:
+        frame = build_features(dayahead, volumes, consumption, sources, end=today)
+    else:
+        if inputs is None:
+            raise RuntimeError("model version 2 needs the forecast inputs")
+        frame = build_features_v2(
+            dayahead,
+            volumes,
+            consumption,
+            inputs["weather"],
+            inputs["neighbours"],
+            inputs["reservoir"],
+            sources,
+            end=today,
+        )
     data = add_derived(frame)
     features = feature_columns(data)
     train = data[data["issue_day"] < today].dropna(subset=[TARGET])
@@ -101,6 +140,7 @@ def issue(
         raise RuntimeError(f"missing features for {today}: {missing}")
     fitted = fit(train, features, TARGET)
     pred = fitted.predict(row)
+    drivers = top_drivers(fitted, row)
     rows = [
         {
             "target_utc": t.isoformat(),
@@ -124,16 +164,39 @@ def issue(
         "target_day": (today + timedelta(days=1)).isoformat(),
         "area": sources.area,
         "unit": "EUR/MWh",
-        "model": MODEL_NAME,
+        "model": MODEL_NAMES[version],
+        "feature_groups": FEATURE_GROUPS[version],
         "train_days": fitted.train_days,
         "calibration_days": fitted.calibration_days,
         "interval_offsets": [round(fitted.offset_low, 3), round(fitted.offset_high, 3)],
+        "drivers": drivers,
         "rows_sha256": _rows_hash(rows),
         "rows": rows,
     }
     FORECASTS_DIR.mkdir(exist_ok=True)
     path.write_text(json.dumps(document, indent=1), encoding="utf-8")
     return path
+
+
+def top_drivers(fitted, row: pd.DataFrame) -> list[dict]:
+    """The features that moved tomorrow's forecast most, as mean EUR/MWh over the day.
+
+    LightGBM's per-feature contributions for each hour are averaged over the
+    24 rows; the largest by absolute value are kept, with the base value the
+    rest are added to. They explain this forecast, not the model in general.
+    """
+    contrib = fitted.booster.predict(
+        row[fitted.features].astype(float), pred_contrib=True
+    )
+    mean = contrib.mean(axis=0)
+    base = float(mean[-1])
+    per_feature = pd.Series(mean[:-1], index=fitted.features)
+    top = per_feature.reindex(per_feature.abs().sort_values(ascending=False).index)
+    out = [
+        {"feature": name, "mean_contribution": round(float(value), 3)}
+        for name, value in top.head(DRIVERS_SHOWN).items()
+    ]
+    return [{"feature": "base", "mean_contribution": round(base, 3)}, *out]
 
 
 def score_one(document: dict, truth: pd.Series, sources: Sources) -> dict | None:
@@ -158,6 +221,7 @@ def score_one(document: dict, truth: pd.Series, sources: Sources) -> dict | None
         "issue_day": document["issue_day"],
         "target_day": document["target_day"],
         "status": "late" if issued >= gate else "scored",
+        "model": document.get("model", MODEL_NAME),
         "issued_utc": issued.astimezone(UTC).isoformat(timespec="seconds"),
         "gate_closure_utc": gate.isoformat(timespec="seconds"),
         "hours": int(len(rows)),
@@ -166,6 +230,7 @@ def score_one(document: dict, truth: pd.Series, sources: Sources) -> dict | None
         "model_beat_persistence": bool(ae_model.mean() < ae_persistence.mean()),
         "coverage_10_90": round(float(covered.mean()), 3),
         "truth_mean": round(float(rows["truth"].mean()), 3),
+        **day_metrics(rows["truth"], rows["pred"], rows["persistence"]),
         "scored_utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
@@ -224,34 +289,54 @@ def load_scorecard() -> pd.DataFrame:
     return pd.DataFrame([json.loads(f.read_text(encoding="utf-8")) for f in files])
 
 
+def _scored_totals(scored: pd.DataFrame) -> dict:
+    return {
+        "days_scored": int(len(scored)),
+        "mae_model": round(float(scored["mae_model"].mean()), 3),
+        "mae_persistence": round(float(scored["mae_persistence"].mean()), 3),
+        "skill_vs_persistence": round(
+            float(1 - scored["mae_model"].mean() / scored["mae_persistence"].mean()),
+            3,
+        ),
+        "days_model_beat_persistence": int(scored["model_beat_persistence"].sum()),
+        "coverage_10_90": round(float(scored["coverage_10_90"].mean()), 3),
+        "first_issue_day": str(scored["issue_day"].min()),
+        "last_issue_day": str(scored["issue_day"].max()),
+        **tail_summary(scored),
+    }
+
+
+def eras(scorecard: pd.DataFrame) -> list[dict]:
+    """One row of totals per model name, in order of first issue day.
+
+    Scorecard files written before the model name was recorded belong to
+    version 1. Two versions are never averaged into one number.
+    """
+    if scorecard.empty:
+        return []
+    scored = scorecard[scorecard["status"] == "scored"].copy()
+    if scored.empty:
+        return []
+    if "model" not in scored.columns:
+        scored["model"] = MODEL_NAME
+    scored["model"] = scored["model"].fillna(MODEL_NAME)
+    out = []
+    for model, part in scored.groupby("model", sort=False):
+        out.append({"model": model, **_scored_totals(part)})
+    return sorted(out, key=lambda e: e["first_issue_day"])
+
+
 def summary(scorecard: pd.DataFrame) -> dict:
     """Running totals from the scorecard files; recomputed, never edited."""
     if scorecard.empty:
-        return {"days_scored": 0, "days_missed": 0, "days_late": 0}
+        return {"days_scored": 0, "days_missed": 0, "days_late": 0, "eras": []}
     scored = scorecard[scorecard["status"] == "scored"]
     out = {
         "days_scored": int(len(scored)),
         "days_missed": int((scorecard["status"] == "no_forecast").sum()),
         "days_late": int((scorecard["status"] == "late").sum()),
+        "eras": eras(scorecard),
     }
     if not scored.empty:
-        out.update(
-            {
-                "mae_model": round(float(scored["mae_model"].mean()), 3),
-                "mae_persistence": round(float(scored["mae_persistence"].mean()), 3),
-                "skill_vs_persistence": round(
-                    float(
-                        1
-                        - scored["mae_model"].mean() / scored["mae_persistence"].mean()
-                    ),
-                    3,
-                ),
-                "days_model_beat_persistence": int(
-                    scored["model_beat_persistence"].sum()
-                ),
-                "coverage_10_90": round(float(scored["coverage_10_90"].mean()), 3),
-                "first_issue_day": str(scored["issue_day"].min()),
-                "last_issue_day": str(scored["issue_day"].max()),
-            }
-        )
+        out.update(_scored_totals(scored))
     return out
