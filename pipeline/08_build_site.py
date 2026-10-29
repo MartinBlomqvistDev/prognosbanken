@@ -374,7 +374,7 @@ is published, on a record that is never edited. Built {built}.</p>
 <details><summary>Every scored day</summary>{live_table}</details>
 
 <h2>Backtest, before any live day</h2>
-<p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-26, {int(bt_all["days"])} days.
+<p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-29, {int(bt_all["days"])} days.
 Model MAE {bt_all["mae_model"]:.1f} against persistence {bt_all["mae_persistence"]:.1f} EUR/MWh,
 skill {bt_all["skill_vs_persistence"]:.3f} with a 95&nbsp;% interval of
 {bt_all["skill_ci_low"]:.3f} to {bt_all["skill_ci_high"]:.3f} on the paired daily difference.

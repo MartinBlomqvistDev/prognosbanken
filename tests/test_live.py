@@ -11,6 +11,11 @@ from prognos.model import CALIBRATION_DAYS, MIN_TRAIN_DAYS
 from tests.test_features import _synthetic
 
 
+def _v1():
+    """The configuration pinned to version 1, whatever the file says."""
+    return load_sources().model_copy(update={"model_version": 1})
+
+
 @pytest.fixture
 def sandbox(tmp_path, monkeypatch):
     monkeypatch.setattr(live, "FORECASTS_DIR", tmp_path / "forecasts")
@@ -33,7 +38,7 @@ def data():
 
 
 def test_issue_writes_once_and_refuses_twice(sandbox, data):
-    sources = load_sources()
+    sources = _v1()
     dayahead, volumes, consumption = data
     last_price_day = dayahead["time_utc"].max().tz_convert(sources.tz).date()
     # The last full local day with prices is D; tomorrow's prices are not in the data.
@@ -53,7 +58,7 @@ def test_issue_writes_once_and_refuses_twice(sandbox, data):
 
 
 def test_score_all_scores_and_marks_missed_days(sandbox, data):
-    sources = load_sources()
+    sources = _v1()
     dayahead, volumes, consumption = data
     last_price_day = dayahead["time_utc"].max().tz_convert(sources.tz).date()
     issue_day = last_price_day - timedelta(days=3)
@@ -95,7 +100,7 @@ def test_score_one_rejects_tampered_rows():
     }
     truth = pd.Series([1.0], index=pd.to_datetime(["2026-01-02T00:00:00Z"]))
     with pytest.raises(ValueError):
-        live.score_one(doc, truth, load_sources())
+        live.score_one(doc, truth, _v1())
 
 
 def test_score_one_waits_for_complete_truth():
@@ -115,12 +120,12 @@ def test_score_one_waits_for_complete_truth():
         "rows": rows,
     }
     truth = pd.Series([], dtype=float, index=pd.DatetimeIndex([], tz=UTC))
-    assert live.score_one(doc, truth, load_sources()) is None
+    assert live.score_one(doc, truth, _v1()) is None
     assert date(2026, 1, 2).isoformat() == doc["target_day"]
 
 
 def test_issue_refuses_after_gate_closure(sandbox, data):
-    sources = load_sources()
+    sources = _v1()
     dayahead, volumes, consumption = data
     today = dayahead["time_utc"].max().tz_convert(sources.tz).date() - timedelta(days=1)
     gate = live.gate_closure_utc(today, sources)
@@ -132,7 +137,7 @@ def test_issue_refuses_after_gate_closure(sandbox, data):
 
 
 def test_late_forecast_is_scored_late_and_excluded():
-    sources = load_sources()
+    sources = _v1()
     rows = [
         {
             "target_utc": "2026-01-02T00:00:00+00:00",
@@ -161,7 +166,7 @@ def test_late_forecast_is_scored_late_and_excluded():
 
 
 def test_issue_tolerates_the_one_hour_the_dst_shift_leaves_empty(sandbox, data):
-    sources = load_sources()
+    sources = _v1()
     dayahead, volumes, consumption = data
     # Target day 2025-04-04; the five-day settlement lag lands on 2025-03-30,
     # the 23-hour day, whose nonexistent 02:00 becomes one missing hour.
@@ -174,7 +179,7 @@ def test_issue_tolerates_the_one_hour_the_dst_shift_leaves_empty(sandbox, data):
 
 
 def test_score_all_waits_for_gate_closure_before_marking_missed(sandbox, data):
-    sources = load_sources()
+    sources = _v1()
     dayahead, volumes, consumption = data
     last_price_day = dayahead["time_utc"].max().tz_convert(sources.tz).date()
     issue_day = last_price_day - timedelta(days=3)
@@ -189,3 +194,29 @@ def test_score_all_waits_for_gate_closure_before_marking_missed(sandbox, data):
     written = live.score_all(next_day + timedelta(days=1), dayahead, sources, late)
     assert [p.stem for p in written] == [next_day.isoformat()]
     assert json.loads(written[0].read_text())["status"] == "no_forecast"
+
+
+def test_issue_version_2_needs_inputs_and_records_model_and_drivers(sandbox, data):
+    from tests.test_features_v2 import _neighbours, _reservoir, _weather
+
+    sources = load_sources().model_copy(update={"model_version": 2})
+    dayahead, volumes, consumption = data
+    today = dayahead["time_utc"].max().tz_convert(sources.tz).date() - timedelta(days=1)
+    now = live.gate_closure_utc(today, sources) - timedelta(hours=3)
+    with pytest.raises(RuntimeError):
+        live.issue(today, now, dayahead, volumes, consumption, sources)
+    start = dayahead["time_utc"].min()
+    days = int((dayahead["time_utc"].max() - start).days) + 1
+    inputs = {
+        "weather": _weather(sources, start.replace(hour=12), days),
+        "neighbours": _neighbours(start, days),
+        "reservoir": _reservoir(),
+    }
+    path = live.issue(today, now, dayahead, volumes, consumption, sources, inputs)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["model"] == "lgbm_l1_conformal_v2"
+    assert "ifs_run_12utc_d-1" in doc["feature_groups"]
+    assert doc["drivers"][0]["feature"] == "base"
+    assert len(doc["drivers"]) == live.DRIVERS_SHOWN + 1
+    assert all(np.isfinite(d["mean_contribution"]) for d in doc["drivers"])
+    assert len(doc["rows"]) == 24
