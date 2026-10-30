@@ -8,8 +8,8 @@ cache, a feature table with a leakage test over every row, the baselines, a
 price model backtested month by month against them with conformal intervals,
 and the live loop: a daily job that issues one forecast before the auction,
 scores it the same afternoon and rebuilds `docs/index.html`. Version 2, with
-forecast inputs, is built and backtested below and waits for the first 30
-live days of version 1 before it is switched on.
+forecast inputs, issues from 2026-10-30. The two days before it on the record
+are version 1: one late, one missed, no valid forecast.
 
 ## The task
 
@@ -209,10 +209,9 @@ forecast, on yesterday's curve, and with perfect foresight. Persistence is
 reported on every one of them.
 
 This paragraph is written before the first 30 days are in, so it cannot be
-bent to the result afterwards. Version 1 counts as better than persistence
-only if the 95 % bootstrap interval of its skill over the first 30 scored
-days excludes zero. If it does not, the page says so, and the version 2 cut
-is reported against persistence rather than against version 1.
+bent to the result afterwards. The live model counts as better than
+persistence only if the 95 % bootstrap interval of its skill over the first
+30 scored days excludes zero. If it does not, the page says so.
 
 Running cost: zero. Every source is keyless and free, state lives in the repo,
 the runner is GitHub's and the trigger is on Cloudflare's free plan.

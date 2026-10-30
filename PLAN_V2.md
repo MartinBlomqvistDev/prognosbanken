@@ -4,7 +4,10 @@ Version 1 is a lag-and-calendar model. It knows the price curve of the last
 week and the calendar, and nothing about tomorrow's weather. Version 2 adds
 the inputs the market prices on, each with an availability rule the leakage
 test can enforce, and is cut as a dated commit so the scorecard can be read
-in two eras. Version 1 keeps issuing until the cut; nothing on the record changes.
+in two eras. The plan was to let version 1 run for 30 days first. By the
+time version 2 was ready the record held one late day and one missed day and
+no valid forecast, so there was no version 1 era to protect, and version 2
+issues from 2026-10-30.
 
 ## Sources verified 2026-10-29
 
