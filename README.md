@@ -213,7 +213,9 @@ LightGBM takes as missing. Reservoirs and neighbour prices are gone.
 A rule written before the run decided what stayed: the simpler model wins
 unless the extra group shows a gain on issue days 2024-07-01 to 2025-06-30, a
 year the test window never saw, with the paired 95 % interval clear of zero.
-The table gives the percent gain in MAE from adding each group:
+The idea to test this came from looking at the test window, which is why the
+year before it decided. The table gives the percent gain in MAE from adding
+each group:
 
 | Group added | Year before the test window | Test window | Outcome |
 |---|---|---|---|
@@ -230,9 +232,9 @@ window, where it loses to the full history by 3.9 % (1.6 to 6.5).
 | 15-minute market (2025-10 on) | 397 | 26.3 | 36.8 | 0.286 | 0.246 to 0.326 | 0.76 |
 | hourly market (2025-07 to 09) | 91 | 20.4 | 25.6 | 0.203 | 0.123 to 0.273 | 0.78 |
 
-All three versions on the same days. The last column is the mean forecast on
-the 8 days that followed a day averaging 200 EUR/MWh or more, where the truth
-was 214.
+The next table holds all three versions on the same days. Its last column is
+the mean forecast on the 8 days that followed a day averaging 200 EUR/MWh or
+more, where the truth was 214.
 
 | Version | MAE | Mean error | MAE October 2026 | Mean error October 2026 | Forecast on the 8 days |
 |---|---|---|---|---|---|
@@ -252,7 +254,8 @@ and 30.4 low in October, so the weakness above is smaller and not gone.
 
 Column order alone moves one month's MAE by about 0.4 EUR/MWh, because each
 tree samples columns by position. A difference under half a percent on these
-tables means nothing.
+tables means nothing. The test window has now been looked at more than once, so
+these numbers are no longer a clean test. The live record is.
 
 ## The live loop
 
@@ -307,6 +310,11 @@ persistence only if the 95 % bootstrap interval of its skill over the first
 after two scored days, so the 30 days count from version 3's first forecast,
 and version 2's two days stay on the record as their own era.
 
+`pipeline/replay_month_ends.py` walks the live loop day by day over month ends
+and clock changes, against recorded sources cut to what was public at each
+moment. It found 17 defects on three month ends before the fetch was fixed and
+none after.
+
 Running cost: zero. Every source is free, state lives in the repo, the runner
 is GitHub's and the trigger is on Cloudflare's free plan.
 
@@ -349,5 +357,6 @@ uv run python pipeline/04_train_gbm.py --version 3    # version 3 against 2
 uv run python pipeline/06_issue_forecast.py
 uv run python pipeline/07_score.py
 uv run python pipeline/08_build_site.py
+uv run python pipeline/replay_month_ends.py
 uv run pytest
 ```
