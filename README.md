@@ -186,13 +186,18 @@ sixteen months. Eight days in the test window followed a day that averaged
 beat persistence twice. Version 1 forecast 201 on the same days and beat
 persistence five times.
 
-The cause is the history, and it comes from how version 2 was built. The
-weather archive starts in March 2024, so the feature table was cut to start
-there, and the model lost the price levels of 2022 and 2023. Through September
-2026 it had seen 5 days averaging 200 EUR/MWh or more, where version 1 had seen
-30. In a test run on the full history, with the new inputs missing before
-March 2024, mean error on such days went from 52 low to 3 low, and MAE over all
-days from 25.9 to 25.1.
+Two things in how version 2 was built cause it. The weather archive starts in
+March 2024, so the feature table was cut to start there, and the model lost the
+price levels of 2022 and 2023. Through September 2026 it had seen 5 days
+averaging 200 EUR/MWh or more, where version 1 had seen 30. On the full history
+the same inputs beat that short window by 4 % on the test days.
+
+The other is the reservoir levels, which made the model worse. Taking them out
+cuts MAE by 2 % on the test days and by 3 % on the year before them, which the
+test window never saw. A value that moves that slowly probably works as a stamp
+for a period. Neighbour prices changed nothing on either period. The weather
+carries the gain: 13 % against version 1 on the test days and 9 % on that
+earlier year.
 
 A second idea was tried and dropped: predicting the change from yesterday's
 mean instead of the price level. It won 2 % on the test window, where the idea

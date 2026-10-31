@@ -120,4 +120,7 @@ the cut and apply to both eras:
 
 Dropping the rows before 2024-03-15 from version 2's training was a mistake. It
 cost the model the price levels of 2022 and 2023, and MAE over the test window
-did not show it. The README's section on the known weakness has the numbers.
+did not show it. Reservoirs and neighbour prices went in without a test of
+whether each one earned its place, and neither did. Before 2025-10-01 the DE-LU
+column also averaged the hourly day-ahead price with a separate 15-minute
+product. The README's section on the known weakness has the numbers.
