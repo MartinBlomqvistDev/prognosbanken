@@ -11,7 +11,7 @@ scores it the same afternoon and rebuilds `docs/index.html`. Version 2, with
 forecast inputs, issues from 2026-10-30. The two days before it on the record
 are version 1: one late, one missed, no valid forecast. Version 2's first two
 scored days missed by about 100 EUR/MWh; the section on its known weakness
-says why.
+says why. Version 3 replaces it from 2026-11-01.
 
 ## The task
 
@@ -204,6 +204,56 @@ mean instead of the price level. It won 2 % on the test window, where the idea
 came from. On the year before the test window it made no difference: -0.2 %,
 with a 95 % interval of -2.3 to +1.9 %.
 
+## Fourth measured result: version 3
+
+Version 3 is version 1's inputs plus the weather run, on the whole price
+history. Days before March 2024 keep their row with the weather missing, which
+LightGBM takes as missing. Reservoirs and neighbour prices are gone.
+
+A rule written before the run decided what stayed: the simpler model wins
+unless the extra group shows a gain on issue days 2024-07-01 to 2025-06-30, a
+year the test window never saw, with the paired 95 % interval clear of zero.
+The table gives the percent gain in MAE from adding each group:
+
+| Group added | Year before the test window | Test window | Outcome |
+|---|---|---|---|
+| Weather, to version 1's inputs | +8.6 (+5.5 to +11.6) | +12.7 (+9.6 to +15.9) | stays |
+| Neighbour prices, to the weather | -0.6 (-2.6 to +1.5) | +0.1 (-0.8 to +1.1) | out |
+| Reservoirs, to both | -2.7 (-5.0 to -0.6) | -2.3 (-3.6 to -1.1) | out |
+
+The short history has no earlier year to test on, so it was judged on the test
+window, where it loses to the full history by 3.9 % (1.6 to 6.5).
+
+| Segment | Days | MAE v3 | MAE persistence | Skill | 95 % CI | 10 to 90 coverage |
+|---|---|---|---|---|---|---|
+| all (2025-07 to 2026-10) | 488 | 25.2 | 34.7 | 0.275 | 0.240 to 0.310 | 0.76 |
+| 15-minute market (2025-10 on) | 397 | 26.3 | 36.8 | 0.286 | 0.246 to 0.326 | 0.76 |
+| hourly market (2025-07 to 09) | 91 | 20.4 | 25.6 | 0.203 | 0.123 to 0.273 | 0.78 |
+
+All three versions on the same days. The last column is the mean forecast on
+the 8 days that followed a day averaging 200 EUR/MWh or more, where the truth
+was 214.
+
+| Version | MAE | Mean error | MAE October 2026 | Mean error October 2026 | Forecast on the 8 days |
+|---|---|---|---|---|---|
+| 1 | 29.0 | -5.7 | 52.5 | -14.1 | 201 |
+| 2 | 26.2 | -11.1 | 55.9 | -45.7 | 149 |
+| 3 | 25.2 | -10.7 | 45.5 | -30.4 | 203 |
+
+Against version 2 on the same 488 days, version 3 cuts MAE by 4 %, with a 95 %
+interval of 1.5 to 6.5 %, and is better on 280 days. It wins ten of the sixteen
+months and loses six by at most 1.3 EUR/MWh. It beats persistence in all
+sixteen (`results/backtest_monthly_v3.csv`). It puts the day's peak within an
+hour on 68 % of days and the trough on 55 %, calls 29 % of the hours below
+zero, and the toy battery captures 84 % of perfect foresight.
+
+It still runs low. It was low in all sixteen months, 22.0 low in September 2026
+and 30.4 low in October, so the weakness above is smaller and not gone.
+
+Column order alone moves one month's MAE by about 0.4 EUR/MWh, because each
+tree samples columns by position. A difference under half a percent on these
+tables means nothing.
+
 ## The live loop
 
 `.github/workflows/daily.yml` runs twice a day on GitHub's free runners:
@@ -253,7 +303,9 @@ reported on every one of them.
 This paragraph is written before the first 30 days are in, so it cannot be
 bent to the result afterwards. The live model counts as better than
 persistence only if the 95 % bootstrap interval of its skill over the first
-30 scored days excludes zero. If it does not, the page says so.
+30 scored days excludes zero. If it does not, the page says so. Version 2 was replaced
+after two scored days, so the 30 days count from version 3's first forecast,
+and version 2's two days stay on the record as their own era.
 
 Running cost: zero. Every source is free, state lives in the repo, the runner
 is GitHub's and the trigger is on Cloudflare's free plan.
@@ -266,7 +318,9 @@ intervals" count for eSett before 2023-05-22 is the hourly settlement period
 and is expected.
 
 ENTSO-E's API needs a free token, `ENTSOE_TOKEN`, in `.env` locally and as a
-repository secret for the job. Weather data by Open-Meteo.com, CC BY 4.0,
+repository secret for the job. Since version 3 the forecast uses no ENTSO-E
+data, so the job reads it only for the measurement below, and a failure there
+cannot stop the forecast. Weather data by Open-Meteo.com, CC BY 4.0,
 non-commercial. The archived runs and the ENTSO-E documents are committed
 under `data/raw/` (a few MB) so that a fresh runner fetches only the months
 still open; eSett and the price mirror are refetched from their monthly caches.
@@ -287,10 +341,11 @@ only by the late cron in the evening, after gate closure.
 ```bash
 uv sync
 uv run python pipeline/01_fetch.py
-uv run python pipeline/02_build_features.py          # both feature tables
+uv run python pipeline/02_build_features.py          # every feature table
 uv run python pipeline/03_baselines.py
 uv run python pipeline/04_train_gbm.py                # version 1
-uv run python pipeline/04_train_gbm.py --version 2    # version 2 and the comparison
+uv run python pipeline/04_train_gbm.py --version 2    # version 2 against 1
+uv run python pipeline/04_train_gbm.py --version 3    # version 3 against 2
 uv run python pipeline/06_issue_forecast.py
 uv run python pipeline/07_score.py
 uv run python pipeline/08_build_site.py

@@ -280,6 +280,30 @@ def render() -> str:
                 ],
             )
         )
+    v3_html = ""
+    compare_v3 = RESULTS / "backtest_compare_v3.csv"
+    if (RESULTS / "backtest_v3.csv").exists() and compare_v3.exists():
+        bt3 = pd.read_csv(RESULTS / "backtest_v3.csv")
+        bt3_all = bt3[bt3["segment"] == "all"].iloc[0]
+        cmp3 = pd.read_csv(compare_v3).iloc[0]
+        monthly3 = pd.read_csv(RESULTS / "backtest_monthly_v3.csv")
+        low3 = monthly3.loc[monthly3["bias_model"].idxmin()]
+        v3_html = f"""
+<h2>Backtest, version 3: weather on the full history</h2>
+<p>Version 1's inputs plus the weather run, on the whole price history since 2022, with the
+weather missing before March 2024. Reservoirs and neighbour prices were dropped by a rule
+written in advance, because neither showed a gain on a year the test window never saw.
+Model MAE {bt3_all["mae_model"]:.1f} against persistence {bt3_all["mae_persistence"]:.1f} EUR/MWh,
+skill {bt3_all["skill_vs_persistence"]:.3f} ({bt3_all["skill_ci_low"]:.3f} to
+{bt3_all["skill_ci_high"]:.3f}). Against version 2 on the same {int(cmp3["days"])} days:
+MAE {cmp3["mae_v3"]:.1f} against {cmp3["mae_v2"]:.1f}, a {cmp3["skill_v3_vs_v2"]:.0%} reduction
+with a 95&nbsp;% interval of {cmp3["skill_ci_low"]:.1%} to {cmp3["skill_ci_high"]:.1%},
+better on {int(cmp3["days_v3_better"])} of {int(cmp3["days"])} days.
+The 10 to 90 interval covered {bt3_all["coverage_10_90"]:.0%}. It still runs low: mean error
+{bt3_all["bias_model"]:+.1f} EUR/MWh over the test days and {low3["bias_model"]:+.1f} in
+{low3["fold"]}.</p>
+<details><summary>Version 3 backtest by segment</summary>{table(bt3.round(3), ["segment", "days", "mae_model", "mae_persistence", "bias_model", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+"""
     bias_note = ""
     monthly_path = RESULTS / "backtest_monthly_v2.csv"
     bt2_path = RESULTS / "backtest_v2.csv"
@@ -464,14 +488,15 @@ skill {bt_all["skill_vs_persistence"]:.3f} with a 95&nbsp;% interval of
 The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against a target of 80&nbsp;%.{bt_tails}</p>
 <details><summary>Backtest by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 {v2_html}
+{v3_html}
 <h2>What this page does not show</h2>
 <ul>
-<li>Version 1 knows no weather: past prices, past settled production and consumption, and the
-calendar. Version 2 adds a weather forecast run, neighbour prices and reservoir levels, and
-nothing else: no transfer capacities, no outages, no fuel prices.</li>
+<li>Anything beyond the weather. Version 1 uses past prices, past settled production and
+consumption, and the calendar. Version 3, the live model, adds a weather forecast run and nothing
+else: no neighbour prices, reservoir levels, transfer capacities, outages or fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
-<li>A weather forecast fresher than the model had. Version 2 uses the 12 UTC run of the day
+<li>A weather forecast fresher than the model had. Version 3 uses the 12 UTC run of the day
 before issue, the newest run that is certain to be public before the job starts and that the
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
