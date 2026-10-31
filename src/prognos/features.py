@@ -24,6 +24,7 @@ FEATURES_PATH = (
     Path(__file__).resolve().parents[2] / "data" / "features" / "features.parquet"
 )
 FEATURES_PATH_V2 = FEATURES_PATH.with_name("features_v2.parquet")
+FEATURES_PATH_V3 = FEATURES_PATH.with_name("features_v3.parquet")
 
 TARGETS = ("price", "wind", "consumption")
 PRICE_LAG_DAYS = (1, 2, 3, 6, 7)
@@ -408,3 +409,22 @@ def build_features_v2(
     frame = add_neighbour_prices(frame, neighbours, sources)
     frame = add_reservoirs(frame, reservoir, sources)
     return frame
+
+
+def build_features_v3(
+    dayahead: pd.DataFrame,
+    volumes: pd.DataFrame,
+    consumption: pd.DataFrame,
+    weather: pd.DataFrame,
+    sources: Sources,
+    start: date | None = None,
+    end: date | None = None,
+) -> pd.DataFrame:
+    """Version 1 features plus the weather run, on the full price history.
+
+    Days before the first archived run keep their row with the weather missing,
+    which LightGBM takes as missing, so the model still sees the price levels
+    of 2022 and 2023.
+    """
+    frame = build_features(dayahead, volumes, consumption, sources, start, end)
+    return add_weather(frame, weather, sources)

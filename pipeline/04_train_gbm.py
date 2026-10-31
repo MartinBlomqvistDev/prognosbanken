@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from prognos.baselines import TEST_START
-from prognos.features import FEATURES_PATH, FEATURES_PATH_V2
+from prognos.features import FEATURES_PATH, FEATURES_PATH_V2, FEATURES_PATH_V3
 from prognos.model import (
     monthly_table,
     paired_skill,
@@ -21,30 +21,39 @@ from prognos.model import (
 )
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
-PREDICTIONS = FEATURES_PATH.parent / "predictions_price.parquet"
-PREDICTIONS_V2 = FEATURES_PATH.parent / "predictions_price_v2.parquet"
+TABLES = {1: FEATURES_PATH, 2: FEATURES_PATH_V2, 3: FEATURES_PATH_V3}
 
 
-def compare(v1: pd.DataFrame, v2: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Version 2 against version 1 on identical days, paired bootstrap on the gap."""
+def suffix(version: int) -> str:
+    return "" if version == 1 else f"_v{version}"
+
+
+def predictions_path(version: int) -> Path:
+    return FEATURES_PATH.parent / f"predictions_price{suffix(version)}.parquet"
+
+
+def compare(
+    before: pd.DataFrame, after: pd.DataFrame, target: str, old: str, new: str
+) -> pd.DataFrame:
+    """Two versions on identical days, paired bootstrap on the gap."""
     keys = ["issue_day", "target_utc"]
-    both = v1[keys + [target, "pred"]].merge(
-        v2[keys + ["pred"]], on=keys, suffixes=("_v1", "_v2")
+    both = before[keys + [target, "pred"]].merge(
+        after[keys + ["pred"]], on=keys, suffixes=("_old", "_new")
     )
-    both["ae_v1"] = (both["pred_v1"] - both[target]).abs()
-    both["ae_v2"] = (both["pred_v2"] - both[target]).abs()
-    daily = both.groupby("issue_day")[["ae_v1", "ae_v2"]].mean()
-    skill, lo, hi = paired_skill(daily["ae_v2"], daily["ae_v1"])
+    both["ae_old"] = (both["pred_old"] - both[target]).abs()
+    both["ae_new"] = (both["pred_new"] - both[target]).abs()
+    daily = both.groupby("issue_day")[["ae_old", "ae_new"]].mean()
+    skill, lo, hi = paired_skill(daily["ae_new"], daily["ae_old"])
     return pd.DataFrame(
         [
             {
                 "days": int(len(daily)),
-                "mae_v1": float(daily["ae_v1"].mean()),
-                "mae_v2": float(daily["ae_v2"].mean()),
-                "skill_v2_vs_v1": skill,
+                f"mae_{old}": float(daily["ae_old"].mean()),
+                f"mae_{new}": float(daily["ae_new"].mean()),
+                f"skill_{new}_vs_{old}": skill,
                 "skill_ci_low": lo,
                 "skill_ci_high": hi,
-                "days_v2_better": int((daily["ae_v2"] < daily["ae_v1"]).sum()),
+                f"days_{new}_better": int((daily["ae_new"] < daily["ae_old"]).sum()),
             }
         ]
     )
@@ -53,30 +62,37 @@ def compare(v1: pd.DataFrame, v2: pd.DataFrame, target: str) -> pd.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", default="price", choices=["price"])
-    parser.add_argument("--version", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--version", type=int, choices=[1, 2, 3], default=1)
     args = parser.parse_args()
-    v2 = args.version == 2
-    frame = pd.read_parquet(FEATURES_PATH_V2 if v2 else FEATURES_PATH)
+    version = args.version
+    frame = pd.read_parquet(TABLES[version])
     predictions = rolling_backtest(frame, args.target, TEST_START)
-    predictions.to_parquet(PREDICTIONS_V2 if v2 else PREDICTIONS, index=False)
+    predictions.to_parquet(predictions_path(version), index=False)
 
     scores = score_predictions(predictions, frame, args.target)
-    scores.insert(0, "model", "lgbm_l1_fixed_v2" if v2 else "lgbm_l1_fixed")
+    scores.insert(0, "model", f"lgbm_l1_fixed{suffix(version)}")
     monthly = monthly_table(predictions, args.target)
     RESULTS.mkdir(exist_ok=True)
-    suffix = "_v2" if v2 else ""
-    scores.to_csv(RESULTS / f"backtest{suffix}.csv", index=False)
-    monthly.to_csv(RESULTS / f"backtest_monthly{suffix}.csv", index=False)
+    scores.to_csv(RESULTS / f"backtest{suffix(version)}.csv", index=False)
+    monthly.to_csv(RESULTS / f"backtest_monthly{suffix(version)}.csv", index=False)
     pd.set_option("display.width", 200)
     print(scores.round(3).to_string(index=False))
     print()
     print(monthly.round(2).to_string(index=False))
-    if v2 and PREDICTIONS.exists():
-        comparison = compare(pd.read_parquet(PREDICTIONS), predictions, args.target)
-        comparison.to_csv(RESULTS / "backtest_compare.csv", index=False)
+    previous = predictions_path(version - 1) if version > 1 else None
+    if previous is not None and previous.exists():
+        comparison = compare(
+            pd.read_parquet(previous),
+            predictions,
+            args.target,
+            f"v{version - 1}",
+            f"v{version}",
+        )
+        name = "backtest_compare.csv" if version == 2 else "backtest_compare_v3.csv"
+        comparison.to_csv(RESULTS / name, index=False)
         print()
         print(comparison.round(3).to_string(index=False))
-    print(f"wrote {RESULTS / f'backtest{suffix}.csv'}")
+    print(f"wrote {RESULTS / f'backtest{suffix(version)}.csv'}")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ from prognos.features import (
     archived_runs,
     build_features,
     build_features_v2,
+    build_features_v3,
     hourly_price,
     leakage_violations,
 )
@@ -37,7 +38,11 @@ from prognos.model import add_derived, feature_columns, fit
 ROOT = Path(__file__).resolve().parents[2]
 FORECASTS_DIR = ROOT / "forecasts"
 SCORECARD_DIR = ROOT / "scorecard"
-MODEL_NAMES = {1: "lgbm_l1_conformal", 2: "lgbm_l1_conformal_v2"}
+MODEL_NAMES = {
+    1: "lgbm_l1_conformal",
+    2: "lgbm_l1_conformal_v2",
+    3: "lgbm_l1_conformal_v3",
+}
 MODEL_NAME = MODEL_NAMES[1]
 FEATURE_GROUPS = {
     1: ["calendar", "price_lags", "settlement_lags", "day_shape"],
@@ -49,6 +54,14 @@ FEATURE_GROUPS = {
         "ifs_run_12utc_d-1",
         "neighbour_prices",
         "reservoirs",
+    ],
+    3: [
+        "calendar",
+        "price_lags",
+        "settlement_lags",
+        "day_shape",
+        "ifs_run_12utc_d-1",
+        "full_history",
     ],
 }
 TARGET = "price"
@@ -90,8 +103,9 @@ def issue(
 ) -> Path:
     """Fit on every issue day before ``today`` and write today's forecast.
 
-    ``sources.model_version`` picks the feature table. Version 2 needs
-    ``inputs`` with the frames ``weather``, ``neighbours`` and ``reservoir``.
+    ``sources.model_version`` picks the feature table. Version 3 needs
+    ``inputs`` with the frame ``weather``, and version 2 also ``neighbours`` and
+    ``reservoir``.
 
     Raises:
         FileExistsError: If a forecast for ``today`` already exists.
@@ -113,22 +127,27 @@ def issue(
         frame = build_features(dayahead, volumes, consumption, sources, end=today)
     else:
         if inputs is None:
-            raise RuntimeError("model version 2 needs the forecast inputs")
+            raise RuntimeError(f"model version {version} needs the forecast inputs")
         run = allowed_run(
             today, sources.sources["openmeteo_ifs"], archived_runs(inputs["weather"])
         )
         if run is not None:
             weather_run = {"weather_run_utc": run.isoformat(timespec="minutes")}
-        frame = build_features_v2(
-            dayahead,
-            volumes,
-            consumption,
-            inputs["weather"],
-            inputs["neighbours"],
-            inputs["reservoir"],
-            sources,
-            end=today,
-        )
+        if version == 2:
+            frame = build_features_v2(
+                dayahead,
+                volumes,
+                consumption,
+                inputs["weather"],
+                inputs["neighbours"],
+                inputs["reservoir"],
+                sources,
+                end=today,
+            )
+        else:
+            frame = build_features_v3(
+                dayahead, volumes, consumption, inputs["weather"], sources, end=today
+            )
     data = add_derived(frame)
     features = feature_columns(data)
     train = data[data["issue_day"] < today].dropna(subset=[TARGET])

@@ -7,8 +7,10 @@ from prognos.config import load_sources
 from prognos.features import (
     FEATURES_PATH,
     FEATURES_PATH_V2,
+    FEATURES_PATH_V3,
     build_features,
     build_features_v2,
+    build_features_v3,
     leakage_violations,
 )
 from prognos.fetch import load_source
@@ -41,7 +43,7 @@ def check_and_write(frame, path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--version", type=int, choices=[1, 2], default=None, help="default: both"
+        "--version", type=int, choices=[1, 2, 3], default=None, help="default: all"
     )
     args = parser.parse_args()
     sources = load_sources()
@@ -64,6 +66,17 @@ def main() -> None:
                 sources,
             ),
             FEATURES_PATH_V2,
+        )
+    if args.version in (None, 3):
+        check_and_write(
+            build_features_v3(
+                dayahead,
+                volumes,
+                consumption,
+                load_source("openmeteo_ifs"),
+                sources,
+            ),
+            FEATURES_PATH_V3,
         )
 
 

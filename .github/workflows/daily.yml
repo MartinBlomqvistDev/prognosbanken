@@ -55,11 +55,17 @@ jobs:
           fi
 
       - name: Fetch
+        run: >
+          uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
+          openmeteo_ifs
+
+      # Only a measurement, so a bad morning at ENTSO-E must not stop the forecast.
+      - name: Measure when the ENTSO-E forecasts appear
+        continue-on-error: true
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
         run: >
-          uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
-          openmeteo_ifs entsoe_dayahead_prices entsoe_reservoir
+          uv run python pipeline/01_fetch.py --only
           entsoe_generation_forecast entsoe_load_forecast
 
       - name: Issue today's forecast and rebuild the page

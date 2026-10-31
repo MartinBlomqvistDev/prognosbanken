@@ -10,6 +10,7 @@ from prognos.features import (
     add_reservoirs,
     add_weather,
     build_features_v2,
+    build_features_v3,
     leakage_violations,
     reservoir_table,
     target_frame,
@@ -216,3 +217,20 @@ def test_eras_split_the_scorecard_by_model_and_keep_v1_for_unnamed_rows():
     assert out[0]["days_scored"] == 2 and out[1]["days_scored"] == 1
     assert summary(scorecard)["eras"] == out
     assert summary(pd.DataFrame())["eras"] == []
+
+
+def test_version_3_keeps_the_days_before_the_first_run(sources):
+    start = datetime(2025, 5, 1, tzinfo=UTC)
+    dayahead, volumes, consumption = _synthetic(start, 40)
+    first_run = datetime(2025, 5, 20, 12, tzinfo=UTC)
+    frame = build_features_v3(
+        dayahead, volumes, consumption, _weather(sources, first_run, 15), sources
+    )
+    assert frame["issue_day"].min() < date(2025, 5, 21)
+    before = frame[frame["issue_day"] < date(2025, 5, 21)]
+    after = frame[frame["issue_day"].between(date(2025, 5, 21), date(2025, 6, 4))]
+    assert before["t2m_malmo"].isna().all()
+    assert before["ws100_mean_day"].isna().all()
+    assert after["t2m_malmo"].notna().all()
+    assert not [c for c in frame.columns if c.startswith(("res_", "price_dk2"))]
+    assert leakage_violations(frame).empty

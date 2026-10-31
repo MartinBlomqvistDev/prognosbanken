@@ -6,7 +6,7 @@
 
 issue_time_local: "10:00"      # forecasts are issued at this wall-clock time
 gate_closure_local: "12:00"    # day-ahead auction gate closure; nothing issued at or after it counts
-model_version: 2               # 1: lags and calendar; 2: adds the forecast inputs below
+model_version: 3               # 1: lags and calendar; 2: adds weather, neighbour prices and reservoirs from 2024; 3: adds weather only, on the full history
 timezone: "Europe/Stockholm"
 area: "SE4"
 history_start: "2021-11-01"    # Nordic single-balance settlement starts here

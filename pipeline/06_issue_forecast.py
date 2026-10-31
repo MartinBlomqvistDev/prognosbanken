@@ -26,12 +26,11 @@ def main() -> None:
     now = datetime.now(UTC)
     today = args.today or now.astimezone(sources.tz).date()
     inputs = None
+    if sources.model_version >= 2:
+        inputs = {"weather": load_source("openmeteo_ifs")}
     if sources.model_version == 2:
-        inputs = {
-            "weather": load_source("openmeteo_ifs"),
-            "neighbours": load_source("entsoe_dayahead_prices"),
-            "reservoir": load_source("entsoe_reservoir"),
-        }
+        inputs["neighbours"] = load_source("entsoe_dayahead_prices")
+        inputs["reservoir"] = load_source("entsoe_reservoir")
     try:
         path = issue(
             today,

@@ -225,6 +225,28 @@ def test_issue_version_2_needs_inputs_and_records_model_and_drivers(sandbox, dat
     assert len(doc["rows"]) == 24
 
 
+def test_issue_version_3_trains_on_the_days_before_the_weather(sandbox, data):
+    from tests.test_features_v2 import _weather
+
+    dayahead, volumes, consumption = data
+    last = dayahead["time_utc"].max()
+    today = last.tz_convert(UTC).date() - timedelta(days=1)
+    now = datetime(today.year, today.month, today.day, 7, 20, tzinfo=UTC)
+    # Weather for the last 60 days only: far too few to train on alone.
+    first_run = (last - pd.Timedelta(days=60)).replace(hour=12).to_pydatetime()
+    inputs = {"weather": _weather(load_sources(), first_run, 61)}
+    sources = load_sources().model_copy(update={"model_version": 3})
+    with pytest.raises(RuntimeError):
+        live.issue(today, now, dayahead, volumes, consumption, sources)
+    path = live.issue(today, now, dayahead, volumes, consumption, sources, inputs)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["model"] == "lgbm_l1_conformal_v3"
+    assert doc["train_days"] > 400
+    assert "full_history" in doc["feature_groups"]
+    assert "reservoirs" not in doc["feature_groups"]
+    assert doc["weather_run_utc"].endswith("T12:00+00:00")
+
+
 def test_scorecard_carries_the_signed_error_for_days_already_on_file(sandbox):
     rows = [
         {

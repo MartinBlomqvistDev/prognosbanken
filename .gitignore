@@ -20,6 +20,9 @@ results/*
 !results/backtest_v2.csv
 !results/backtest_monthly_v2.csv
 !results/backtest_compare.csv
+!results/backtest_v3.csv
+!results/backtest_monthly_v3.csv
+!results/backtest_compare_v3.csv
 !results/forecast_publication.csv
 .env
 CLAUDE.md
