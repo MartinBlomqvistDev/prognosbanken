@@ -146,9 +146,10 @@ def fetch_openmeteo_month(
     while day <= last:
         run = datetime(day.year, day.month, day.day, source.run_hour_utc, tzinfo=UTC)
         frame = fetch_openmeteo_run(client, source, run)
-        if frame.empty and source.run_hour_utc:
+        if frame.empty and source.run_hour_utc and day < today:
             # Two days in the archive have no 12 UTC run; the 00 UTC run of the
-            # same day is older, so using it leaks nothing.
+            # same day is older, so using it leaks nothing. Today's run is not
+            # missing, it is not out yet.
             frame = fetch_openmeteo_run(client, source, run.replace(hour=0))
         if not frame.empty:
             frames.append(frame)

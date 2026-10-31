@@ -258,6 +258,11 @@ WEATHER_SHORT = {
 RESERVOIR_LAG_DAYS = 14  # a week ends 7 days after it starts and is public 7 days later
 
 
+def archived_runs(weather: pd.DataFrame) -> set[datetime]:
+    """Every forecast run the cache holds."""
+    return {t.to_pydatetime() for t in weather["run_utc"].drop_duplicates()}
+
+
 def add_weather(
     frame: pd.DataFrame, weather: pd.DataFrame, sources: Sources
 ) -> pd.DataFrame:
@@ -273,7 +278,7 @@ def add_weather(
     source = sources.sources["openmeteo_ifs"]
     rule = source.availability
     assert isinstance(rule, RunLagHours) and source.variables and source.points
-    archived = {t.to_pydatetime() for t in weather["run_utc"].drop_duplicates()}
+    archived = archived_runs(weather)
     chosen = {d: allowed_run(d, source, archived) for d in frame["issue_day"].unique()}
     runs = pd.to_datetime(pd.Series([chosen[d] for d in frame["issue_day"]]), utc=True)
     frame["weather_run_utc"] = runs.to_numpy()

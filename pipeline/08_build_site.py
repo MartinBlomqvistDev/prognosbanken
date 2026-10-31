@@ -8,16 +8,24 @@ a section on what the page does not show. Reads only committed files:
 import argparse
 import html
 import json
-from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
+from datetime import UTC, date, datetime
 
 import pandas as pd
 
-from prognos.live import FORECASTS_DIR, ROOT, load_scorecard, summary
+from prognos.config import load_sources
+from prognos.inputs import run_utc_for
+from prognos.live import (
+    FORECASTS_DIR,
+    ROOT,
+    gate_closure_utc,
+    load_scorecard,
+    summary,
+)
 
 DOCS = ROOT / "docs"
 RESULTS = ROOT / "results"
-TZ = ZoneInfo("Europe/Stockholm")
+SOURCES = load_sources()
+TZ = SOURCES.tz
 
 
 def latest_forecast() -> dict | None:
@@ -66,7 +74,7 @@ def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
         zero = f'<line class="grid" x1="{pad_l}" x2="{width - pad_r}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke-dasharray="2 2"/>'
     return (
         f'<svg viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Tomorrow\'s forecast, 10 to 90 band and persistence">'
+        'aria-label="Latest forecast, 10 to 90 band and persistence">'
         f"{grid}{zero}"
         f'<polygon points="{band}" class="band"/>'
         f'<polyline points="{path("persistence")}" class="persistence"/>'
@@ -75,16 +83,53 @@ def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
     )
 
 
-def forecast_section(document: dict | None, today_local) -> str:
+def forecast_status(document: dict, now_utc: datetime, scorecard: pd.DataFrame) -> str:
+    """Where a forecast stands against its auction, from the clock and the files."""
+    if now_utc < gate_closure_utc(date.fromisoformat(document["issue_day"]), SOURCES):
+        return "The auction has not closed yet."
+    card = (
+        scorecard[scorecard["issue_day"] == document["issue_day"]]
+        if not scorecard.empty
+        else scorecard
+    )
+    if card.empty:
+        return "The auction has closed and the result is not scored yet."
+    row = card.iloc[0]
+    if row["status"] == "late":
+        return "It was issued after gate closure and counts for nothing."
+    return (
+        f"Scored: MAE {row['mae_model']:.1f} against {row['mae_persistence']:.1f} "
+        "for yesterday's curve."
+    )
+
+
+def weather_line(document: dict) -> str:
+    """Which forecast run the model saw, and whether it was the one the rule names."""
+    run = document.get("weather_run_utc")
+    if run is None:
+        return ""
+    rule = run_utc_for(
+        date.fromisoformat(document["issue_day"]), SOURCES.sources["openmeteo_ifs"]
+    )
+    note = (
+        ""
+        if datetime.fromisoformat(run) == rule
+        else " The rule's run was missing from the archive, so this one is older."
+    )
+    return (
+        f'<p class="muted">Weather: ECMWF IFS run of {run[:16].replace("T", " ")} UTC.'
+        f"{note}</p>"
+    )
+
+
+def forecast_section(
+    document: dict | None, now_utc: datetime, scorecard: pd.DataFrame
+) -> str:
     if document is None:
         return "<p>No forecast issued yet.</p>"
     target = document["target_day"]
     issued = document["issued_utc"][:16].replace("T", " ")
-    status = (
-        "The auction for this day has not cleared yet."
-        if target > today_local.isoformat()
-        else "Already scored; the next forecast is issued at 07:20 UTC."
-    )
+    status = forecast_status(document, now_utc, scorecard)
     drivers = document.get("drivers", [])
     driver_items = "".join(
         f"<li><code>{html.escape(d['feature'])}</code> {d['mean_contribution']:+.1f}</li>"
@@ -109,6 +154,7 @@ def forecast_section(document: dict | None, today_local) -> str:
 <span class="muted">EUR/MWh by local hour</span></p>
 {svg_forecast(document)}
 {driver_html}
+{weather_line(document)}
 <p class="muted">sha256 of the rows: <code>{document["rows_sha256"][:16]}…</code>; the commit that
 added <code>forecasts/{document["issue_day"]}.json</code> is the timestamp.</p>"""
 
@@ -193,7 +239,7 @@ def render() -> str:
     backtest = pd.read_csv(RESULTS / "backtest.csv")
     bt_all = backtest[backtest["segment"] == "all"].iloc[0]
     built = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    forecast_html = forecast_section(latest_forecast(), datetime.now(TZ).date())
+    forecast_html = forecast_section(latest_forecast(), datetime.now(UTC), scorecard)
     tails_html = tails_paragraph(live)
     bt_tails = ""
     if "peak_hit_rate_model" in backtest.columns:
@@ -222,6 +268,20 @@ def render() -> str:
                 ],
             )
         )
+    bias_note = ""
+    monthly_path = RESULTS / "backtest_monthly_v2.csv"
+    bt2_path = RESULTS / "backtest_v2.csv"
+    if monthly_path.exists() and bt2_path.exists():
+        bt2 = pd.read_csv(bt2_path)
+        monthly = pd.read_csv(monthly_path)
+        if "bias_model" in monthly.columns and "bias_model" in bt2.columns:
+            bt2_bias = bt2[bt2["segment"] == "all"]["bias_model"].iloc[0]
+            low = monthly.loc[monthly["bias_model"].idxmin()]
+            bias_note = (
+                f" The forecast runs low: mean error {bt2_bias:+.1f} EUR/MWh over the test days and "
+                f"{low['bias_model']:+.1f} in {low['fold']}, when prices stood above almost "
+                "everything the model had trained on."
+            )
     v2_html = ""
     compare_path = RESULTS / "backtest_compare.csv"
     if (RESULTS / "backtest_v2.csv").exists() and compare_path.exists():
@@ -240,14 +300,21 @@ skill {bt2_all["skill_vs_persistence"]:.3f} ({bt2_all["skill_ci_low"]:.3f} to
 MAE {cmp["mae_v2"]:.1f} against {cmp["mae_v1"]:.1f}, a {cmp["skill_v2_vs_v1"]:.0%} reduction
 with a 95&nbsp;% interval of {cmp["skill_ci_low"]:.0%} to {cmp["skill_ci_high"]:.0%},
 better on {int(cmp["days_v2_better"])} of {int(cmp["days"])} days.
-The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.</p>
+The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
 <details><summary>Version 2 backtest by segment</summary>{table(bt2.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 """
 
+    bias_sentence = ""
+    if "bias_model" in live:
+        bias_sentence = (
+            f"Mean error {live['bias_model']:+.1f} EUR/MWh against "
+            f"{live['bias_persistence']:+.1f} for yesterday's curve; negative is too low. "
+        )
     if live["days_scored"]:
         headline = (
             f"{live['days_scored']} days scored. Model MAE {live['mae_model']} against "
             f"persistence {live['mae_persistence']} EUR/MWh: skill {live['skill_vs_persistence']}. "
+            f"{bias_sentence}"
             f"The model beat yesterday's curve on {live['days_model_beat_persistence']} of "
             f"{live['days_scored']} days. {live['days_missed']} days with no forecast issued, "
             f"{live['days_late']} issued after gate closure and excluded."
@@ -264,6 +331,7 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.</p>
                     "issue_day",
                     "mae_model",
                     "mae_persistence",
+                    "bias_model",
                     "coverage_10_90",
                     "truth_mean",
                 ]
@@ -272,6 +340,7 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.</p>
                 "issue_day",
                 "mae_model",
                 "mae_persistence",
+                "bias_model",
                 "coverage_10_90",
                 "truth_mean",
             ],
@@ -358,7 +427,7 @@ details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right
 issued every morning before the auction, scored against yesterday's curve when the result
 is published, on a record that is never edited. Built {built}.</p>
 
-<h2>Tomorrow</h2>
+<h2>Latest forecast</h2>
 {forecast_html}
 
 <h2>Live record</h2>

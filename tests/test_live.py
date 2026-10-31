@@ -215,8 +215,53 @@ def test_issue_version_2_needs_inputs_and_records_model_and_drivers(sandbox, dat
     path = live.issue(today, now, dayahead, volumes, consumption, sources, inputs)
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert doc["model"] == "lgbm_l1_conformal_v2"
+    assert doc["weather_run_utc"] == (today - timedelta(days=1)).strftime(
+        "%Y-%m-%dT12:00+00:00"
+    )
     assert "ifs_run_12utc_d-1" in doc["feature_groups"]
     assert doc["drivers"][0]["feature"] == "base"
     assert len(doc["drivers"]) == live.DRIVERS_SHOWN + 1
     assert all(np.isfinite(d["mean_contribution"]) for d in doc["drivers"])
     assert len(doc["rows"]) == 24
+
+
+def test_scorecard_carries_the_signed_error_for_days_already_on_file(sandbox):
+    rows = [
+        {
+            "target_utc": "2026-01-02T00:00:00+00:00",
+            "pred": 100.0,
+            "q10": 90.0,
+            "q90": 110.0,
+            "persistence": 240.0,
+        },
+        {
+            "target_utc": "2026-01-02T01:00:00+00:00",
+            "pred": 120.0,
+            "q10": 110.0,
+            "q90": 130.0,
+            "persistence": 260.0,
+        },
+    ]
+    live.FORECASTS_DIR.mkdir()
+    live.SCORECARD_DIR.mkdir()
+    live.forecast_path(date(2026, 1, 1)).write_text(json.dumps({"rows": rows}))
+    live.scorecard_path(date(2026, 1, 1)).write_text(
+        json.dumps(
+            {
+                "issue_day": "2026-01-01",
+                "status": "scored",
+                "mae_model": 140.0,
+                "mae_persistence": 10.0,
+                "model_beat_persistence": False,
+                "coverage_10_90": 0.0,
+                "truth_mean": 250.0,
+            }
+        )
+    )
+    live.scorecard_path(date(2026, 1, 2)).write_text(
+        json.dumps({"issue_day": "2026-01-02", "status": "no_forecast"})
+    )
+    totals = live.summary(live.load_scorecard())
+    assert totals["bias_model"] == pytest.approx(-140.0)
+    assert totals["bias_persistence"] == pytest.approx(0.0)
+    assert totals["eras"][0]["bias_model"] == pytest.approx(-140.0)

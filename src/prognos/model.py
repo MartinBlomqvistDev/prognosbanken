@@ -231,6 +231,10 @@ def score_predictions(
                 "days": int(len(model_daily)),
                 "mae_model": float(model_daily["ae"].mean()),
                 "mae_persistence": float(base_daily["ae"].mean()),
+                "bias_model": float((seg["pred"] - seg[target]).mean()),
+                "bias_persistence": float(
+                    (seg[f"{target}_lag1d"] - seg[target]).mean()
+                ),
                 "rmse_model": float(np.sqrt(model_daily["se"].mean())),
                 "skill_vs_persistence": skill,
                 "skill_ci_low": lo,
@@ -254,6 +258,7 @@ def monthly_table(predictions: pd.DataFrame, target: str) -> pd.DataFrame:
     merged = predictions.copy()
     merged["ae_model"] = (merged["pred"] - merged[target]).abs()
     merged["ae_persistence"] = (merged[f"{target}_lag1d"] - merged[target]).abs()
+    merged["error_model"] = merged["pred"] - merged[target]
     return (
         merged.groupby("fold")
         .agg(
@@ -261,6 +266,7 @@ def monthly_table(predictions: pd.DataFrame, target: str) -> pd.DataFrame:
             train_days=("train_days", "first"),
             mae_model=("ae_model", "mean"),
             mae_persistence=("ae_persistence", "mean"),
+            bias_model=("error_model", "mean"),
         )
         .reset_index()
     )

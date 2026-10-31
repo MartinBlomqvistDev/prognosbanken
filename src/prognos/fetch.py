@@ -1,8 +1,9 @@
 """Fetch every source into monthly Parquet files under ``data/raw``.
 
-Each source is cached one file per calendar month. A month that has ended is
-never refetched; the current month is refetched on every run. The cache makes
-every pipeline step reproducible offline and keeps the daily job cheap.
+Each source is cached one file per calendar month. A month is refetched on
+every run until it has been over for ``SETTLE_DAYS``, because its last days
+arrive after it ends. The cache makes every pipeline step reproducible offline
+and keeps the daily job cheap.
 
 All timestamps are converted to UTC at the boundary. Parsing is separated from
 fetching so that tests run against fixtures without network access.
@@ -34,6 +35,7 @@ ESETT_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.000Z"
 MIMER_TIME_FORMAT = "%m/%d/%Y 00:00:00"
 MIMER_AREAS = {"SN1": "SE1", "SN2": "SE2", "SN3": "SE3", "SN4": "SE4"}
 DAYAHEAD_CONCURRENCY = 8
+SETTLE_DAYS = 10
 
 # Month arithmetic
 
@@ -60,8 +62,12 @@ def cache_path(source: str, month: date) -> Path:
 
 
 def is_complete(month: date, today: date) -> bool:
-    """A month is complete once the following month has begun."""
-    return next_month(month) <= today
+    """A month is complete once it has been over for ``SETTLE_DAYS``.
+
+    Its end arrives late: the last settled day, the last evening's weather run
+    and the last reservoir week are all published in the following month.
+    """
+    return next_month(month) + timedelta(days=SETTLE_DAYS) <= today
 
 
 # Parsers
@@ -264,7 +270,8 @@ def fetch_source(
     start = source.first_day or sources.history_start
     written: list[Path] = []
     with _client() as client:
-        for month in months_between(start, today):
+        # Tomorrow may open a new month, and its auction result is out today.
+        for month in months_between(start, today + timedelta(days=1)):
             path = cache_path(name, month)
             if path.exists() and is_complete(month, today) and not force:
                 continue
@@ -282,6 +289,9 @@ def fetch_source(
                 frame = keep_first_seen(frame, old)
             else:
                 raise ValueError(f"no fetcher for source {name}")
+            if frame.empty:
+                # An empty reply says nothing about what the cache already holds.
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             frame.to_parquet(path, index=False)
             written.append(path)

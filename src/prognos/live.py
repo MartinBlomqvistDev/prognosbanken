@@ -24,11 +24,13 @@ import pandas as pd
 
 from prognos.config import Sources
 from prognos.features import (
+    archived_runs,
     build_features,
     build_features_v2,
     hourly_price,
     leakage_violations,
 )
+from prognos.inputs import allowed_run
 from prognos.metrics import day_metrics, tail_summary
 from prognos.model import add_derived, feature_columns, fit
 
@@ -106,11 +108,17 @@ def issue(
             f"{gate:%H:%M} UTC for {today}; not issued"
         )
     version = sources.model_version
+    weather_run: dict[str, str] = {}
     if version == 1:
         frame = build_features(dayahead, volumes, consumption, sources, end=today)
     else:
         if inputs is None:
             raise RuntimeError("model version 2 needs the forecast inputs")
+        run = allowed_run(
+            today, sources.sources["openmeteo_ifs"], archived_runs(inputs["weather"])
+        )
+        if run is not None:
+            weather_run = {"weather_run_utc": run.isoformat(timespec="minutes")}
         frame = build_features_v2(
             dayahead,
             volumes,
@@ -166,6 +174,7 @@ def issue(
         "unit": "EUR/MWh",
         "model": MODEL_NAMES[version],
         "feature_groups": FEATURE_GROUPS[version],
+        **weather_run,
         "train_days": fitted.train_days,
         "calibration_days": fitted.calibration_days,
         "interval_offsets": [round(fitted.offset_low, 3), round(fitted.offset_high, 3)],
@@ -282,14 +291,38 @@ def score_all(
     return written
 
 
+def _signed_error(record: dict) -> dict:
+    """Mean forecast minus truth for one day; negative means forecast too low.
+
+    Recomputed from the forecast file and the scorecard's truth mean, so that it
+    covers every scored day without rewriting a scorecard.
+    """
+    path = forecast_path(date.fromisoformat(record["issue_day"]))
+    if "truth_mean" not in record or not path.exists():
+        return {}
+    rows = pd.DataFrame(json.loads(path.read_text(encoding="utf-8"))["rows"])
+    return {
+        "bias_model": round(float(rows["pred"].mean()) - record["truth_mean"], 3),
+        "bias_persistence": round(
+            float(rows["persistence"].mean()) - record["truth_mean"], 3
+        ),
+    }
+
+
 def load_scorecard() -> pd.DataFrame:
     files = sorted(SCORECARD_DIR.glob("*.json"))
     if not files:
         return pd.DataFrame()
-    return pd.DataFrame([json.loads(f.read_text(encoding="utf-8")) for f in files])
+    records = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    return pd.DataFrame([{**r, **_signed_error(r)} for r in records])
 
 
 def _scored_totals(scored: pd.DataFrame) -> dict:
+    bias = {
+        c: round(float(scored[c].mean()), 3)
+        for c in ("bias_model", "bias_persistence")
+        if c in scored.columns and scored[c].notna().any()
+    }
     return {
         "days_scored": int(len(scored)),
         "mae_model": round(float(scored["mae_model"].mean()), 3),
@@ -302,6 +335,7 @@ def _scored_totals(scored: pd.DataFrame) -> dict:
         "coverage_10_90": round(float(scored["coverage_10_90"].mean()), 3),
         "first_issue_day": str(scored["issue_day"].min()),
         "last_issue_day": str(scored["issue_day"].max()),
+        **bias,
         **tail_summary(scored),
     }
 

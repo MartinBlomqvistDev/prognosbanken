@@ -86,5 +86,7 @@ def test_months_between_and_completeness():
         date(2026, 1, 1),
         date(2026, 2, 1),
     ]
-    assert is_complete(date(2026, 1, 1), date(2026, 2, 1))
     assert not is_complete(date(2026, 2, 1), date(2026, 2, 28))
+    assert not is_complete(date(2026, 1, 1), date(2026, 2, 1))
+    assert not is_complete(date(2026, 1, 1), date(2026, 2, 10))
+    assert is_complete(date(2026, 1, 1), date(2026, 2, 11))
