@@ -115,3 +115,9 @@ the cut and apply to both eras:
 - Gas prices. No keyless daily source worth trusting.
 - Outages (ENTSO-E A77, A78, A80). Useful and messy; after the forecast
   publication question is settled.
+
+## Correction, 2026-10-31
+
+Dropping the rows before 2024-03-15 from version 2's training was a mistake. It
+cost the model the price levels of 2022 and 2023, and MAE over the test window
+did not show it. The README's section on the known weakness has the numbers.

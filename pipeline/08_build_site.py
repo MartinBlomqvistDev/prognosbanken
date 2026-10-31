@@ -28,6 +28,10 @@ SOURCES = load_sources()
 TZ = SOURCES.tz
 
 
+def days(count: int) -> str:
+    return f"{count} day" + ("" if count == 1 else "s")
+
+
 def latest_forecast() -> dict | None:
     files = sorted(FORECASTS_DIR.glob("*.json"))
     if not files:
@@ -169,7 +173,7 @@ def tails_paragraph(live: dict) -> str:
             f"{live['neg_recall_model']:.0%} and persistence {live['neg_recall_persistence']:.0%}."
         )
     return (
-        f"<p>What MAE hides, over {live['days_with_tail_metrics']} days: the model put the day's peak "
+        f"<p>What MAE hides, over {days(live['days_with_tail_metrics'])}: the model put the day's peak "
         f"within an hour of the true peak on {live['peak_hit_rate_model']:.0%} of days against "
         f"persistence's {live['peak_hit_rate_persistence']:.0%}, and the trough on "
         f"{live['trough_hit_rate_model']:.0%} against {live['trough_hit_rate_persistence']:.0%}.{neg} "
@@ -199,6 +203,13 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
     def path(col: str) -> str:
         return " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(scored[col]))
 
+    def dots(col: str, css: str) -> str:
+        # A line needs two days; a dot shows the first one too.
+        return "".join(
+            f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="3" class="{css}"/>'
+            for i, v in enumerate(scored[col])
+        )
+
     ticks = "".join(
         f'<text x="{pad - 6}" y="{y(v):.1f}" text-anchor="end" class="tick">{v:.0f}</text>'
         f'<line x1="{pad}" x2="{width - pad}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="grid"/>'
@@ -210,6 +221,7 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         f"{ticks}"
         f'<polyline points="{path("mae_persistence")}" class="persistence"/>'
         f'<polyline points="{path("mae_model")}" class="model"/>'
+        f"{dots('mae_persistence', 'dot-persistence')}{dots('mae_model', 'dot-model')}"
         f'<text x="{pad}" y="{height - 8}" class="tick">{scored["issue_day"].iloc[0]}</text>'
         f'<text x="{width - pad}" y="{height - 8}" text-anchor="end" class="tick">'
         f"{scored['issue_day'].iloc[-1]}</text>"
@@ -279,8 +291,8 @@ def render() -> str:
             low = monthly.loc[monthly["bias_model"].idxmin()]
             bias_note = (
                 f" The forecast runs low: mean error {bt2_bias:+.1f} EUR/MWh over the test days and "
-                f"{low['bias_model']:+.1f} in {low['fold']}, when prices stood above almost "
-                "everything the model had trained on."
+                f"{low['bias_model']:+.1f} in {low['fold']}, when prices stood above almost all of "
+                "its training history, which starts in March 2024."
             )
     v2_html = ""
     compare_path = RESULTS / "backtest_compare.csv"
@@ -312,11 +324,11 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
         )
     if live["days_scored"]:
         headline = (
-            f"{live['days_scored']} days scored. Model MAE {live['mae_model']} against "
-            f"persistence {live['mae_persistence']} EUR/MWh: skill {live['skill_vs_persistence']}. "
-            f"{bias_sentence}"
+            f"{days(live['days_scored'])} scored. Model MAE {live['mae_model']:.1f} against "
+            f"persistence {live['mae_persistence']:.1f} EUR/MWh, skill "
+            f"{live['skill_vs_persistence']:.2f}. {bias_sentence}"
             f"The model beat yesterday's curve on {live['days_model_beat_persistence']} of "
-            f"{live['days_scored']} days. {live['days_missed']} days with no forecast issued, "
+            f"{days(live['days_scored'])}. {days(live['days_missed'])} with no forecast issued, "
             f"{live['days_late']} issued after gate closure and excluded."
         )
     else:
@@ -412,9 +424,11 @@ p.lead {{ font-size: 1.05rem; }} .muted {{ color: var(--muted); }}
 svg {{ width: 100%; height: auto; display: block; margin: 12px 0; }}
 .model {{ fill: none; stroke: var(--model); stroke-width: 2; }}
 .band {{ fill: var(--band); stroke: none; }} ul.drivers {{ columns: 2; font-size: 0.9rem; }}
+.dot-model {{ fill: var(--model); }} .dot-persistence {{ fill: var(--persistence); }}
+@media (max-width: 560px) {{ ul.drivers {{ columns: 1; }} }}
 .persistence {{ fill: none; stroke: var(--persistence); stroke-width: 2; stroke-dasharray: 4 3; }}
 .grid {{ stroke: var(--grid); stroke-width: 1; }} .tick {{ fill: var(--muted); font-size: 11px; }}
-table {{ border-collapse: collapse; width: 100%; font-size: 0.9rem; }}
+table {{ border-collapse: collapse; display: block; overflow-x: auto; font-size: 0.9rem; }}
 th, td {{ text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }}
 th:first-child, td:first-child {{ text-align: left; }}
 details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right: 16px; }}
