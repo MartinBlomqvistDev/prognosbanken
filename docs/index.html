@@ -31,7 +31,7 @@ details { margin: 8px 0; } .legend span { display: inline-block; margin-right: 1
 <h1>Prognosbanken SE4</h1>
 <p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
 issued every morning before the auction, scored against yesterday's curve when the result
-is published, on a record that is never edited. Built 2026-10-31 19:40 UTC.</p>
+is published, on a record that is never edited. Built 2026-10-31 20:20 UTC.</p>
 
 <h2>Latest forecast</h2>
 <p class="lead">Forecast for 2026-11-01, issued 2026-10-31 07:22 UTC, model
@@ -80,14 +80,30 @@ better on 290 of 488 days.
 The 10 to 90 interval covered 74%. The forecast runs low: mean error -11.1 EUR/MWh over the test days and -45.7 in 2026-10, when prices stood above almost all of its training history, which starts in March 2024.</p>
 <details><summary>Version 2 backtest by segment</summary><table><thead><tr><th>segment</th><th>days</th><th>mae_model</th><th>mae_persistence</th><th>skill_vs_persistence</th><th>skill_ci_low</th><th>skill_ci_high</th><th>coverage_10_90</th></tr></thead><tbody><tr><td>all</td><td>488</td><td>26.222</td><td>34.722</td><td>0.245</td><td>0.202</td><td>0.284</td><td>0.742</td></tr><tr><td>15min</td><td>397</td><td>27.415</td><td>36.818</td><td>0.255</td><td>0.207</td><td>0.301</td><td>0.738</td></tr><tr><td>hourly</td><td>91</td><td>21.017</td><td>25.58</td><td>0.178</td><td>0.083</td><td>0.261</td><td>0.759</td></tr></tbody></table></details>
 
+
+<h2>Backtest, version 3: weather on the full history</h2>
+<p>Version 1's inputs plus the weather run, on the whole price history since 2022, with the
+weather missing before March 2024. Reservoirs and neighbour prices were dropped by a rule
+written in advance, because neither showed a gain on a year the test window never saw.
+Model MAE 25.2 against persistence 34.7 EUR/MWh,
+skill 0.275 (0.240 to
+0.310). Against version 2 on the same 488 days:
+MAE 25.2 against 26.2, a 4% reduction
+with a 95&nbsp;% interval of 1.5% to 6.5%,
+better on 280 of 488 days.
+The 10 to 90 interval covered 76%. It still runs low: mean error
+-10.7 EUR/MWh over the test days and -30.4 in
+2026-10.</p>
+<details><summary>Version 3 backtest by segment</summary><table><thead><tr><th>segment</th><th>days</th><th>mae_model</th><th>mae_persistence</th><th>bias_model</th><th>skill_vs_persistence</th><th>skill_ci_low</th><th>skill_ci_high</th><th>coverage_10_90</th></tr></thead><tbody><tr><td>all</td><td>488</td><td>25.177</td><td>34.722</td><td>-10.698</td><td>0.275</td><td>0.24</td><td>0.31</td><td>0.76</td></tr><tr><td>15min</td><td>397</td><td>26.274</td><td>36.818</td><td>-10.913</td><td>0.286</td><td>0.246</td><td>0.326</td><td>0.756</td></tr><tr><td>hourly</td><td>91</td><td>20.392</td><td>25.58</td><td>-9.759</td><td>0.203</td><td>0.123</td><td>0.273</td><td>0.775</td></tr></tbody></table></details>
+
 <h2>What this page does not show</h2>
 <ul>
-<li>Version 1 knows no weather: past prices, past settled production and consumption, and the
-calendar. Version 2 adds a weather forecast run, neighbour prices and reservoir levels, and
-nothing else: no transfer capacities, no outages, no fuel prices.</li>
+<li>Anything beyond the weather. Version 1 uses past prices, past settled production and
+consumption, and the calendar. Version 3, the live model, adds a weather forecast run and nothing
+else: no neighbour prices, reservoir levels, transfer capacities, outages or fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
-<li>A weather forecast fresher than the model had. Version 2 uses the 12 UTC run of the day
+<li>A weather forecast fresher than the model had. Version 3 uses the 12 UTC run of the day
 before issue, the newest run that is certain to be public before the job starts and that the
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
