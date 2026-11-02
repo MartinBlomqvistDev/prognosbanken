@@ -10,6 +10,7 @@ fetching so that tests run against fixtures without network access.
 """
 
 import asyncio
+import time
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -36,6 +37,9 @@ MIMER_TIME_FORMAT = "%m/%d/%Y 00:00:00"
 MIMER_AREAS = {"SN1": "SE1", "SN2": "SE2", "SN3": "SE3", "SN4": "SE4"}
 DAYAHEAD_CONCURRENCY = 8
 SETTLE_DAYS = 10
+CONNECT_TIMEOUT_SECONDS = 20.0
+PATIENT_ATTEMPTS = 3
+PATIENT_PAUSE_SECONDS = 900.0
 
 # Month arithmetic
 
@@ -173,7 +177,10 @@ def parse_mimer_mfrr(text: str, tz: ZoneInfo) -> pd.DataFrame:
 
 
 def _client(timeout: float = 120.0) -> httpx.Client:
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=timeout)
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT},
+        timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT_SECONDS),
+    )
 
 
 def fetch_esett_month(
@@ -296,6 +303,21 @@ def fetch_source(
             frame.to_parquet(path, index=False)
             written.append(path)
     return written
+
+
+def fetch_patiently(name: str, sources: Sources, force: bool = False) -> list[Path]:
+    """``fetch_source``, tried again across an outage.
+
+    The morning run has hours before gate closure and a missed day can never be
+    made up, so it waits out what the retries on a single request cannot.
+    """
+    for attempt in range(1, PATIENT_ATTEMPTS):
+        try:
+            return fetch_source(name, sources, force=force)
+        except (RuntimeError, httpx.HTTPError) as exc:
+            print(f"{name}: attempt {attempt} failed, waiting: {exc}", flush=True)
+            time.sleep(PATIENT_PAUSE_SECONDS)
+    return fetch_source(name, sources, force=force)
 
 
 def load_source(name: str) -> pd.DataFrame:

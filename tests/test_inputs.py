@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -143,6 +143,15 @@ def test_keep_first_seen_keeps_the_earlier_stamp_and_newer_value():
     assert (merged["first_seen_utc"] == pd.Timestamp(SEEN)).all()
     assert merged["value"].iloc[1] == pytest.approx(999.0)
     assert keep_first_seen(pd.DataFrame(), old).equals(old)
+
+
+def test_the_run_before_the_rules_reaches_the_end_of_the_target_day():
+    sources = load_sources()
+    source = sources.sources["openmeteo_ifs"]
+    # Target 25 October 2026, the 25-hour day, ends latest in UTC.
+    older = run_utc_for(date(2026, 10, 24), source) - timedelta(days=1)
+    last_hour = older + timedelta(hours=source.forecast_days * 24 - 1)
+    assert last_hour >= datetime(2026, 10, 25, 23, tzinfo=sources.tz).astimezone(UTC)
 
 
 def test_run_for_issue_day_is_noon_the_day_before():

@@ -27,14 +27,15 @@ def sources():
 
 def _weather(sources, first_run: datetime, days: int) -> pd.DataFrame:
     source = sources.sources["openmeteo_ifs"]
+    length = source.forecast_days * 24
     frames = []
     for offset in range(days):
         run = first_run + timedelta(days=offset)
-        hours = pd.date_range(run, periods=72, freq="1h", tz=UTC)
+        hours = pd.date_range(run, periods=length, freq="1h", tz=UTC)
         for point in source.points:
             frame = pd.DataFrame({"run_utc": run, "point": point, "time_utc": hours})
             for i, var in enumerate(source.variables):
-                frame[var] = np.arange(72, dtype=float) + i * 1000 + offset
+                frame[var] = np.arange(length, dtype=float) + i * 1000 + offset
             frames.append(frame)
     return pd.concat(frames, ignore_index=True)
 

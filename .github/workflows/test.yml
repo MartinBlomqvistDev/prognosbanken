@@ -1,0 +1,26 @@
+name: test
+
+# Runs on every branch, so a change is seen on the runner before it reaches main
+# and the morning job. The daily workflow's own commits do not trigger this.
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "data/**"
+      - "docs/**"
+      - "forecasts/**"
+      - "results/**"
+      - "scorecard/**"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run pytest -q

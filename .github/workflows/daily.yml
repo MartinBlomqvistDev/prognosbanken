@@ -20,16 +20,19 @@ concurrency:
   group: daily
   cancel-in-progress: false
 
+# Red means a person has to look. An outage at a source is waited out, and if it
+# lasts the run goes on with the cache: issue() refuses when that is not enough.
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       # A dispatched run is pinned to the commit it was created on, and the
       # concurrency queue only delays it. Asking for the branch checks out the
       # tip when the queue lets this run start.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v6
@@ -48,37 +51,65 @@ jobs:
       - name: Decide which job this run is
         id: which
         run: |
+          job=score
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "job=${{ github.event.inputs.job }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "job=score" >> "$GITHUB_OUTPUT"
+            job="${{ github.event.inputs.job }}"
           fi
+          # The Worker dispatches the morning job twice; the second run is a
+          # second chance and has nothing to do after a good first run.
+          if [ "$job" = issue ] && [ -f "forecasts/$(TZ=Europe/Stockholm date +%F).json" ]; then
+            job=none
+          fi
+          echo "job=$job" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch
+      # The scorer reads only the prices. A failure here costs nothing, since the
+      # next run scores whatever this one could not.
+      - name: Fetch the prices to score
+        if: steps.which.outputs.job == 'score'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: uv run python pipeline/01_fetch.py --only dayahead_prices
+
+      - name: Fetch the inputs to the forecast
+        if: steps.which.outputs.job == 'issue'
+        continue-on-error: true
+        timeout-minutes: 45
         run: >
-          uv run python pipeline/01_fetch.py --only dayahead_prices esett_volumes esett_consumption
-          openmeteo_ifs
+          uv run python pipeline/01_fetch.py --patient --only
+          dayahead_prices esett_volumes esett_consumption
+
+      # Without the rule's run the forecast uses the run before it, and the
+      # forecast file and the page say so.
+      - name: Fetch the weather run
+        if: steps.which.outputs.job == 'issue'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: uv run python pipeline/01_fetch.py --patient --only openmeteo_ifs
 
       # Only a measurement, so a bad morning at ENTSO-E must not stop the forecast.
       - name: Measure when the ENTSO-E forecasts appear
+        if: steps.which.outputs.job != 'none'
         continue-on-error: true
+        timeout-minutes: 5
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
         run: >
           uv run python pipeline/01_fetch.py --only
           entsoe_generation_forecast entsoe_load_forecast
 
-      - name: Issue today's forecast and rebuild the page
+      - name: Issue today's forecast
         if: steps.which.outputs.job == 'issue'
-        run: |
-          uv run python pipeline/06_issue_forecast.py
-          uv run python pipeline/08_build_site.py
+        run: uv run python pipeline/06_issue_forecast.py
 
-      - name: Score and rebuild the page
+      - name: Score
         if: steps.which.outputs.job == 'score'
-        run: |
-          uv run python pipeline/07_score.py
-          uv run python pipeline/08_build_site.py
+        run: uv run python pipeline/07_score.py
+
+      # The record comes first: a broken page must not stop the commit below.
+      - name: Rebuild the page
+        if: steps.which.outputs.job != 'none'
+        continue-on-error: true
+        run: uv run python pipeline/08_build_site.py
 
       - name: Commit the record
         run: |
@@ -100,11 +131,19 @@ jobs:
           git commit -m "$what $(date -u +%Y-%m-%d)"
           # A push from outside this workflow can still land after checkout. Forecast
           # and scorecard files are unique per day; the page and the log are rebuilt
-          # by every run, so on a conflict this run's version is the right one.
-          for attempt in 1 2 3; do
+          # by every run, so on a conflict this run's version is the right one. The
+          # fetch steps leave tracked cache files modified, and a plain rebase refuses
+          # to start on them.
+          for attempt in 1 2 3 4 5; do
             if git push; then
               exit 0
             fi
-            git pull --rebase -X theirs origin main
+            sleep 20
+            git pull --rebase --autostash -X theirs origin "$GITHUB_REF_NAME" || true
           done
           exit 1
+
+      # A day without a forecast can never be made up, so it must not pass quietly.
+      - name: Check that today's forecast exists
+        if: steps.which.outputs.job == 'score'
+        run: test -f "forecasts/$(TZ=Europe/Stockholm date +%F).json"

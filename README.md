@@ -259,13 +259,15 @@ these numbers are no longer a clean test. The live record is.
 
 ## The live loop
 
-`.github/workflows/daily.yml` runs twice a day on GitHub's free runners:
+`.github/workflows/daily.yml` runs on GitHub's free runners:
 
 - 07:20 UTC: fetch, build features, issue the forecast for tomorrow as
   `forecasts/YYYY-MM-DD.json`, rebuild `docs/index.html`, commit. The file
   carries the issue time and a sha256 of its rows; the commit lands hours
   before the auction's gate closure at 12:00 CET. A second run on the same day
   is a no-op.
+- 09:05 UTC: the morning job again, as a second chance. It does nothing if the
+  first run left a forecast.
 - 13:45 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
   every forecast whose truth is complete, write a `no_forecast` row for any day
   the morning job did not run, rebuild `docs/index.html`, commit.
@@ -283,7 +285,17 @@ cron trigger (`trigger/`), which calls the GitHub `workflow_dispatch` API with a
 token scoped to this one repository. GitHub's own cron stays for the afternoon
 job only, as a second chance to score: it runs hours late on this repository,
 which is too late to issue. Runs queue behind each other, and each one starts
-from the tip of `main`.
+from the tip of its branch.
+
+An outage at a source should not cost a day. On 2026-11-02 the afternoon run
+could not reach Open-Meteo for eight minutes and failed, although scoring reads
+no weather. The scorer now fetches only the prices, and what it cannot score
+waits for the next run. The morning job tries each source three times, 15
+minutes apart, then carries on with what the cache holds. If the weather run
+never came it uses an older one, and the forecast file and the page say so. A
+missing feature makes the issuer refuse, the second run tries again, and a day
+that stays without a forecast turns the afternoon run red. The forecast is
+committed even if the page fails to build.
 
 Nothing is ever rewritten. Summaries are recomputed from the files. The page is
 served from `docs/` by GitHub Pages once the repository is public; on a private

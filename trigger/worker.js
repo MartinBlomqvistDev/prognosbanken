@@ -1,6 +1,8 @@
 // Fires the daily GitHub workflow on the minute. GitHub's own cron on this
 // repository has run five to seven hours late, which puts the issue job after
-// the auction's gate closure; a Cloudflare cron trigger does not drift.
+// the auction's gate closure; a Cloudflare cron trigger does not drift. The
+// morning job is dispatched twice: the second run does nothing when the first
+// left a forecast, and is the second chance when anything stopped it.
 // Deploy from this folder with `npx wrangler deploy`; the token is a Worker
 // secret named GITHUB_TOKEN, a fine-grained token with Actions read and write
 // on this one repository.
@@ -10,7 +12,7 @@ const WORKFLOW = "daily.yml";
 
 export default {
   async scheduled(event, env) {
-    const job = event.cron.startsWith("20 7") ? "issue" : "score";
+    const job = event.cron.startsWith("45 13") ? "score" : "issue";
     const response = await fetch(
       `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
       {

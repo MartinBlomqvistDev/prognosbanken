@@ -43,6 +43,7 @@ SOURCES = [
     "entsoe_load_forecast",
 ]
 WINDOWS = {
+    "dec-jan": (date(2025, 12, 27), date(2026, 1, 6)),
     "feb-mar-cet": (date(2026, 2, 24), date(2026, 3, 10)),
     "mar-apr-dst": (date(2026, 3, 26), date(2026, 4, 9)),
     "sep-oct-cest": (date(2026, 9, 28), date(2026, 10, 9)),

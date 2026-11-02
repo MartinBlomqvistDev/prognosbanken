@@ -48,7 +48,7 @@ sources:
     model: "ecmwf_ifs"
     run_hour_utc: 12
     run_day_offset: -1            # the 12 UTC run of the day before issue
-    forecast_days: 3
+    forecast_days: 4              # the run before the rule's must still reach the whole target day
     first_day: "2024-03-14"       # first archived IFS run
     availability: {kind: "run_lag_hours", hours: 7}   # on Open-Meteo by about 19:00 UTC
     variables: [temperature_2m, wind_speed_10m, wind_speed_100m, wind_direction_100m,

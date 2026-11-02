@@ -7,6 +7,7 @@ import pytest
 
 from prognos import live
 from prognos.config import load_sources
+from prognos.inputs import run_utc_for
 from prognos.model import CALIBRATION_DAYS, MIN_TRAIN_DAYS
 from tests.test_features import _synthetic
 
@@ -245,6 +246,34 @@ def test_issue_version_3_trains_on_the_days_before_the_weather(sandbox, data):
     assert "full_history" in doc["feature_groups"]
     assert "reservoirs" not in doc["feature_groups"]
     assert doc["weather_run_utc"].endswith("T12:00+00:00")
+
+
+def test_issue_uses_the_run_before_when_the_rules_run_never_came(sandbox, data):
+    from tests.test_features_v2 import _weather
+
+    dayahead, volumes, consumption = data
+    last = dayahead["time_utc"].max()
+    today = last.tz_convert(UTC).date() - timedelta(days=1)
+    now = datetime(today.year, today.month, today.day, 7, 20, tzinfo=UTC)
+    sources = load_sources().model_copy(update={"model_version": 3})
+    first_run = (last - pd.Timedelta(days=60)).replace(hour=12).to_pydatetime()
+    weather = _weather(sources, first_run, 61)
+    rule = run_utc_for(today, sources.sources["openmeteo_ifs"])
+    older = rule - timedelta(days=1)
+
+    both_gone = weather[weather["run_utc"].dt.date < older.date()]
+    with pytest.raises(RuntimeError, match="missing features"):
+        live.issue(
+            today, now, dayahead, volumes, consumption, sources, {"weather": both_gone}
+        )
+
+    gone = weather[weather["run_utc"] != pd.Timestamp(rule)]
+    path = live.issue(
+        today, now, dayahead, volumes, consumption, sources, {"weather": gone}
+    )
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["weather_run_utc"] == older.isoformat(timespec="minutes")
+    assert len(doc["rows"]) == 24
 
 
 def test_scorecard_carries_the_signed_error_for_days_already_on_file(sandbox):

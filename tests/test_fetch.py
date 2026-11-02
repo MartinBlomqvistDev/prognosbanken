@@ -1,9 +1,14 @@
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
+from prognos import fetch as fetch_module
 from prognos.fetch import (
+    PATIENT_ATTEMPTS,
+    PATIENT_PAUSE_SECONDS,
+    fetch_patiently,
     is_complete,
     months_between,
     parse_dayahead,
@@ -90,3 +95,33 @@ def test_months_between_and_completeness():
     assert not is_complete(date(2026, 1, 1), date(2026, 2, 1))
     assert not is_complete(date(2026, 1, 1), date(2026, 2, 10))
     assert is_complete(date(2026, 1, 1), date(2026, 2, 11))
+
+
+def test_fetch_patiently_waits_out_an_outage(monkeypatch):
+    calls = []
+    pauses = []
+
+    def flaky(name, sources, force=False):
+        calls.append(name)
+        if len(calls) < PATIENT_ATTEMPTS:
+            raise RuntimeError("handshake timed out")
+        return ["written"]
+
+    monkeypatch.setattr(fetch_module, "fetch_source", flaky)
+    monkeypatch.setattr(fetch_module.time, "sleep", pauses.append)
+    assert fetch_patiently("openmeteo_ifs", None) == ["written"]
+    assert pauses == [PATIENT_PAUSE_SECONDS] * (PATIENT_ATTEMPTS - 1)
+
+
+def test_fetch_patiently_gives_up_after_the_last_attempt(monkeypatch):
+    calls = []
+
+    def down(name, sources, force=False):
+        calls.append(name)
+        raise httpx.ConnectError("no route")
+
+    monkeypatch.setattr(fetch_module, "fetch_source", down)
+    monkeypatch.setattr(fetch_module.time, "sleep", lambda _: None)
+    with pytest.raises(httpx.ConnectError):
+        fetch_patiently("openmeteo_ifs", None)
+    assert len(calls) == PATIENT_ATTEMPTS
