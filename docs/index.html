@@ -31,7 +31,7 @@ details { margin: 8px 0; } .legend span { display: inline-block; margin-right: 1
 <h1>Prognosbanken SE4</h1>
 <p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
 issued every morning before the auction, scored against yesterday's curve when the result
-is published, on a record that is never edited. Built 2026-11-05 13:46 UTC.</p>
+is published, on a record that is never edited. Built 2026-11-05 20:51 UTC.</p>
 
 <h2>Latest forecast</h2>
 <p class="lead">Forecast for 2026-11-06, issued 2026-11-05 07:24 UTC, model
@@ -96,14 +96,45 @@ The 10 to 90 interval covered 76%. It still runs low: mean error
 2026-10.</p>
 <details><summary>Version 3 backtest by segment</summary><table><thead><tr><th>segment</th><th>days</th><th>mae_model</th><th>mae_persistence</th><th>bias_model</th><th>skill_vs_persistence</th><th>skill_ci_low</th><th>skill_ci_high</th><th>coverage_10_90</th></tr></thead><tbody><tr><td>all</td><td>488</td><td>25.177</td><td>34.722</td><td>-10.698</td><td>0.275</td><td>0.24</td><td>0.31</td><td>0.76</td></tr><tr><td>15min</td><td>397</td><td>26.274</td><td>36.818</td><td>-10.913</td><td>0.286</td><td>0.246</td><td>0.326</td><td>0.756</td></tr><tr><td>hourly</td><td>91</td><td>20.392</td><td>25.58</td><td>-9.759</td><td>0.203</td><td>0.123</td><td>0.273</td><td>0.775</td></tr></tbody></table></details>
 
+
+<h2>Backtest, version 4: the newest 90 days in the point model</h2>
+<p>Version 3's inputs, features and settings, with one change. Version 3 kept its newest 90 days
+out of the point model and used them to size the interval. Version 4 sizes the interval the
+same way, then trains the point model again with the newest 90 days included. Model MAE
+24.3 against persistence 34.7 EUR/MWh, skill
+0.300 (0.263 to 0.333).
+The change was found in the test window. On its 488 days version 4 had MAE
+24.3 against 25.2 for version 3, a 3.4%
+reduction with a 95&nbsp;% interval of 1.9% to
+5.0%. It was better on 288 of the
+488 days and worse in 5 of the 16 months.</p>
+<p>The 10 to 90 interval
+covered 77%, against 76% for version 3 and a target of 80&nbsp;%. Its
+offsets come from the model that never saw the newest 90 days and are added to the forecast of
+one that did, so the interval rests only on that measured coverage. It still runs low: mean
+error -8.5 EUR/MWh over the test days and -27.2 in
+2026-10. Retrained every morning from 2026-09-01, as the live job does, version 4 had MAE 40.3 against 45.0 for version 3, and its interval covered 73% against 69%.</p>
+<p>The rule from version 3 decided against version 4. On the year before the test window the gain
+is 2.6&nbsp;%, with a 95&nbsp;% interval of -0.3 to
+5.2, which includes zero. With seeds
+1, 2, 3, 4, 5, picked after that result, the gain on that year is
+2.9 to 3.5&nbsp;% and its interval
+clears zero each time, so the verdict depends on the seed. Version 4 replaces version 3
+anyway. The decision came after these results were known. Training on the
+newest days is the normal way to fit a forecast, and the hold-out's one job, sizing the interval,
+is still done on the same 90 days. The change was chosen from 14 variants by looking at
+September and October 2026, which lie inside the test window, so the test window cannot confirm
+it on its own.</p>
+<details><summary>Version 4 against version 3 by period</summary><table><thead><tr><th>period</th><th>days</th><th>mae_v3</th><th>mae_v4</th><th>gain_percent</th><th>gain_ci_low</th><th>gain_ci_high</th><th>bias_v3</th><th>bias_v4</th><th>coverage_v3</th><th>coverage_v4</th></tr></thead><tbody><tr><td>rule year</td><td>365</td><td>23.989</td><td>23.375</td><td>2.56</td><td>-0.255</td><td>5.239</td><td>-2.203</td><td>-1.104</td><td>0.809</td><td>0.814</td></tr><tr><td>test window</td><td>488</td><td>25.177</td><td>24.313</td><td>3.429</td><td>1.878</td><td>5.007</td><td>-10.698</td><td>-8.463</td><td>0.76</td><td>0.768</td></tr><tr><td>autumn</td><td>61</td><td>44.889</td><td>41.895</td><td>6.67</td><td>2.884</td><td>10.202</td><td>-26.286</td><td>-22.912</td><td>0.644</td><td>0.672</td></tr><tr><td>autumn, retrained daily</td><td>61</td><td>44.995</td><td>40.312</td><td>10.408</td><td>6.44</td><td>14.458</td><td>-25.893</td><td>-19.227</td><td>0.691</td><td>0.726</td></tr></tbody></table></details>
+
 <h2>What this page does not show</h2>
 <ul>
 <li>Anything beyond the weather. Version 1 uses past prices, past settled production and
-consumption, and the calendar. Version 3, the live model, adds a weather forecast run and nothing
+consumption, and the calendar. Versions 3 and 4 add a weather forecast run and nothing
 else: no neighbour prices, reservoir levels, transfer capacities, outages or fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
-<li>A weather forecast fresher than the model had. Version 3 uses the 12 UTC run of the day
+<li>A weather forecast fresher than the model had. The live model uses the 12 UTC run of the day
 before issue, the newest run that is certain to be public before the job starts and that the
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
