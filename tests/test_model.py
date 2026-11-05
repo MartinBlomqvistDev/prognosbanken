@@ -11,6 +11,7 @@ from prognos.model import (
     MIN_TRAIN_DAYS,
     add_derived,
     feature_columns,
+    fit,
     month_folds,
     paired_skill,
     pinball,
@@ -63,6 +64,25 @@ def test_rolling_backtest_never_trains_on_the_fold(frame):
     assert preds["pred"].notna().all()
     assert (preds["q10"] <= preds["q50"]).all() and (preds["q50"] <= preds["q90"]).all()
     assert (preds["q50"] == preds["pred"]).all()
+
+
+def test_refit_learns_the_held_out_days_and_keeps_their_offsets(frame):
+    data = add_derived(frame).dropna(subset=["price"])
+    features = feature_columns(data)
+    days = sorted(data["issue_day"].unique())
+    recent = data["issue_day"] >= days[-CALIBRATION_DAYS]
+    data = data.assign(price=data["price"].where(~recent, data["price"] + 500))
+
+    held = fit(data, features, "price")
+    full = fit(data, features, "price", refit=True)
+
+    assert held.point_days == len(days) - CALIBRATION_DAYS
+    assert full.point_days == full.train_days == len(days)
+    assert (full.offset_low, full.offset_high) == (held.offset_low, held.offset_high)
+    truth = data.loc[recent, "price"]
+    error_full = (full.predict(data[recent])["pred"] - truth).abs().mean()
+    error_held = (held.predict(data[recent])["pred"] - truth).abs().mean()
+    assert error_full < error_held / 3
 
 
 def test_pinball_and_paired_skill():

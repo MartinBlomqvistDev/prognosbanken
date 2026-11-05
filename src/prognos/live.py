@@ -42,6 +42,7 @@ MODEL_NAMES = {
     1: "lgbm_l1_conformal",
     2: "lgbm_l1_conformal_v2",
     3: "lgbm_l1_conformal_v3",
+    4: "lgbm_l1_conformal_v4",
 }
 MODEL_NAME = MODEL_NAMES[1]
 FEATURE_GROUPS = {
@@ -56,6 +57,14 @@ FEATURE_GROUPS = {
         "reservoirs",
     ],
     3: [
+        "calendar",
+        "price_lags",
+        "settlement_lags",
+        "day_shape",
+        "ifs_run_12utc_d-1",
+        "full_history",
+    ],
+    4: [
         "calendar",
         "price_lags",
         "settlement_lags",
@@ -103,9 +112,10 @@ def issue(
 ) -> Path:
     """Fit on every issue day before ``today`` and write today's forecast.
 
-    ``sources.model_version`` picks the feature table. Version 3 needs
+    ``sources.model_version`` picks the feature table. Versions 3 and 4 need
     ``inputs`` with the frame ``weather``, and version 2 also ``neighbours`` and
-    ``reservoir``.
+    ``reservoir``. From version 4 the point model trains on the calibration
+    days too.
 
     Raises:
         FileExistsError: If a forecast for ``today`` already exists.
@@ -165,7 +175,7 @@ def issue(
     if (gaps > 1).any():
         missing = gaps[gaps > 1].to_dict()
         raise RuntimeError(f"missing features for {today}: {missing}")
-    fitted = fit(train, features, TARGET)
+    fitted = fit(train, features, TARGET, refit=version >= 4)
     pred = fitted.predict(row)
     drivers = top_drivers(fitted, row)
     rows = [
@@ -196,6 +206,7 @@ def issue(
         **weather_run,
         "train_days": fitted.train_days,
         "calibration_days": fitted.calibration_days,
+        "point_model_days": fitted.point_days,
         "interval_offsets": [round(fitted.offset_low, 3), round(fitted.offset_high, 3)],
         "drivers": drivers,
         "rows_sha256": _rows_hash(rows),

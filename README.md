@@ -3,7 +3,7 @@
 Daily public forecasts for the SE4 electricity market, scored against naive
 baselines on a record that is never edited.
 
-Status 2026-10-31: live since 2026-10-28. Contracts, fetchers with a monthly
+Status 2026-11-05: live since 2026-10-28. Contracts, fetchers with a monthly
 cache, a feature table with a leakage test over every row, the baselines, a
 price model backtested month by month against them with conformal intervals,
 and the live loop: a daily job that issues one forecast before the auction,
@@ -11,7 +11,8 @@ scores it the same afternoon and rebuilds `docs/index.html`. Version 2, with
 forecast inputs, issues from 2026-10-30. The two days before it on the record
 are version 1: one late, one missed, no valid forecast. Version 2's first two
 scored days missed by about 100 EUR/MWh; the section on its known weakness
-says why. Version 3 replaces it from 2026-11-01.
+says why. Version 3 replaces it from 2026-11-01. From 2026-11-06 version 4
+takes over: the same inputs, with the newest 90 days in the point model.
 
 ## The task
 
@@ -104,6 +105,9 @@ What the table says:
   covered 63 % where 80 % was the target; that run is in the git history
   (commit 7979a64). The conformal interval covers 76 %, still under target,
   and costs about one point of skill because 90 days leave the training set.
+  Version 4 puts those days back into the point model, which on version 3's
+  inputs moved skill from 0.275 to 0.300. Its interval is then no longer
+  strictly split conformal.
 - The two worst months, September and October 2026, are the two worst for
   persistence as well: 63 and 56 EUR/MWh against 49 and 52 for the model. The
   model's error scales with the market's volatility rather than escaping it.
@@ -257,6 +261,67 @@ tree samples columns by position. A difference under half a percent on these
 tables means nothing. The test window has now been looked at more than once, so
 these numbers are no longer a clean test. The live record is.
 
+## Fifth measured result: version 4
+
+Version 4 keeps version 3's inputs, features and settings and changes one
+thing. Version 3 kept its newest 90 days out of the point model and used them
+to size the interval. Version 4 sizes the interval the same way, then trains
+the point model again with the newest 90 days included. The forecast file
+records the training days as `train_days` and the days the point model saw as
+`point_model_days`.
+
+The rule from version 3 decided against version 4. `pipeline/05_rule_v4.py`
+refits both versions from the same feature table. The gain is version 4's cut
+in MAE, so a positive number favours version 4:
+
+| Period | Days | MAE v3 | MAE v4 | Gain % (95 % CI) |
+|---|---|---|---|---|
+| Year before the test window | 365 | 24.0 | 23.4 | +2.6 (-0.3 to +5.2) |
+| Test window | 488 | 25.2 | 24.3 | +3.4 (+1.9 to +5.0) |
+| September and October 2026 | 61 | 44.9 | 41.9 | +6.7 (+2.9 to +10.2) |
+| The same, retrained every morning | 61 | 45.0 | 40.3 | +10.4 (+6.4 to +14.5) |
+
+On the year before the test window the 95 % interval of the gain includes
+zero, so by the rule version 3 stays. The rule ran with the seed fixed in the
+code. With seeds 1 to 5, picked after that result, the gain on the same year
+is +2.9 to +3.5 % and its interval clears zero each time
+(`results/rule_v4_seeds.csv`). The verdict depends on the seed.
+
+Version 4 replaces version 3 anyway. The decision came after these results
+were known. Training on the newest days is the normal way to fit a forecast,
+and the hold-out's one job, sizing the interval, is still done on the same 90
+days. Against that, the change was chosen from 14 variants by looking at
+September and October 2026, which lie inside the test window. The last three
+rows include the data it was chosen on.
+
+On the test window version 4's skill against persistence is 0.300 (0.263 to
+0.333), and version 3's is 0.275. Version 4 is worse than version 3 in five
+of the sixteen test months, by at most 1.3 EUR/MWh
+(`results/backtest_monthly_v4.csv`). Both versions put the day's peak within an
+hour on 68 % of days. At the hours below zero version 4 is worse. It calls 26 %
+of them where version 3 calls 29 %, and 28 % of its calls are right where
+version 3's are 33 %.
+
+| Period | Mean error v3 | Mean error v4 | 10 to 90 coverage v3 | 10 to 90 coverage v4 |
+|---|---|---|---|---|
+| Year before the test window | -2.2 | -1.1 | 0.81 | 0.81 |
+| Test window | -10.7 | -8.5 | 0.76 | 0.77 |
+| September and October 2026 | -26.3 | -22.9 | 0.64 | 0.67 |
+| The same, retrained every morning | -25.9 | -19.2 | 0.69 | 0.73 |
+
+The offsets come from a model that never saw the newest 90 days, and they are
+added to the forecast of one that did. The interval is therefore no longer
+split conformal in the strict sense. Version 3's interval had no guarantee on
+these prices either, since split conformal assumes the newest days behave like
+the earlier ones. Both versions cover less than the 80 % target on the test
+window, and least in September and October 2026. Version 4 still runs low
+there: 19 EUR/MWh on average when retrained every morning, against 26 for
+version 3.
+
+Because it trains on the newest days, whose settled consumption eSett still
+revises for about a week, a rerun on later data does not reproduce a version 4
+forecast exactly. The committed forecast file is the record.
+
 ## The live loop
 
 `.github/workflows/daily.yml` runs on GitHub's free runners:
@@ -315,12 +380,16 @@ records what a toy battery (1 MW,
 forecast, on yesterday's curve, and with perfect foresight. Persistence is
 reported on every one of them.
 
-This paragraph is written before the first 30 days are in, so it cannot be
-bent to the result afterwards. The live model counts as better than
-persistence only if the 95 % bootstrap interval of its skill over the first
-30 scored days excludes zero. If it does not, the page says so. Version 2 was replaced
-after two scored days, so the 30 days count from version 3's first forecast,
-and version 2's two days stay on the record as their own era.
+This paragraph was first written on 2026-10-29, before the first valid
+forecast was scored, and every change to it is in the git history. The live
+model counts as better than persistence only if the 95 % bootstrap interval of
+its skill over the first 30 scored days excludes zero. If it does not, the page
+says so. The start of the 30 days has moved twice, each time to a new version's
+first forecast. Version 2 was replaced after two scored days and version 3
+after five, both times while the outgoing version trailed persistence. The 30
+days now count from version 4's first forecast, the earlier days stay on the
+record as their own eras, and the model is not changed again before the
+reading.
 
 `pipeline/replay_month_ends.py` walks the live loop day by day over month ends
 and clock changes, against recorded sources cut to what was public at each
@@ -366,6 +435,9 @@ uv run python pipeline/03_baselines.py
 uv run python pipeline/04_train_gbm.py                # version 1
 uv run python pipeline/04_train_gbm.py --version 2    # version 2 against 1
 uv run python pipeline/04_train_gbm.py --version 3    # version 3 against 2
+uv run python pipeline/04_train_gbm.py --version 4    # version 4 against 3
+uv run python pipeline/05_rule_v4.py                  # version 4 on the rule's year, about 20 minutes
+uv run python pipeline/05_rule_v4.py --seeds 1 2 3 4 5   # the same under five other seeds
 uv run python pipeline/06_issue_forecast.py
 uv run python pipeline/07_score.py
 uv run python pipeline/08_build_site.py

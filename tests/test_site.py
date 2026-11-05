@@ -1,4 +1,6 @@
 import importlib.util
+import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -62,6 +64,44 @@ def test_weather_line_names_the_run_and_flags_an_older_one(site):
     older = {**DOCUMENT, "weather_run_utc": "2026-11-01T00:00+00:00"}
     assert "older" in site.weather_line(older)
     assert site.weather_line({"issue_day": "2026-10-28"}) == ""
+
+
+def test_every_results_file_the_page_reads_is_committed():
+    source = PATH.read_text(encoding="utf-8")
+    names = {
+        part
+        for part in source.split('"')
+        if part.endswith(".csv") and not any(c in part for c in "/ {")
+    }
+    assert "rule_v4.csv" in names
+    root = PATH.parents[1]
+    ignored = [
+        name
+        for name in sorted(names)
+        if subprocess.run(
+            ["git", "check-ignore", "-q", f"results/{name}"], cwd=root
+        ).returncode
+        == 0
+    ]
+    assert ignored == []
+
+
+def test_version_4_section_reads_the_rule_and_survives_a_missing_row(site, tmp_path):
+    for name in site.VERSION_4_FILES:
+        shutil.copy(site.RESULTS / name, tmp_path / name)
+    text = site.version_4_section(tmp_path)
+    assert "decided against version 4" in text
+    assert "depends on the seed" in text
+    assert "Retrained every morning" in text
+    rule = pd.read_csv(tmp_path / "rule_v4.csv")
+    rule[rule["period"] != "autumn, retrained daily"].to_csv(
+        tmp_path / "rule_v4.csv", index=False
+    )
+    text = site.version_4_section(tmp_path)
+    assert "decided against version 4" in text
+    assert "Retrained every morning" not in text
+    (tmp_path / "rule_v4.csv").unlink()
+    assert site.version_4_section(tmp_path) == ""
 
 
 def test_the_page_renders_from_the_committed_record(site):

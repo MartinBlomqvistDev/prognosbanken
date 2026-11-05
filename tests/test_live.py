@@ -243,9 +243,28 @@ def test_issue_version_3_trains_on_the_days_before_the_weather(sandbox, data):
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert doc["model"] == "lgbm_l1_conformal_v3"
     assert doc["train_days"] > 400
+    assert doc["point_model_days"] == doc["train_days"] - doc["calibration_days"]
     assert "full_history" in doc["feature_groups"]
     assert "reservoirs" not in doc["feature_groups"]
     assert doc["weather_run_utc"].endswith("T12:00+00:00")
+
+
+def test_issue_version_4_trains_the_point_model_on_every_day(sandbox, data):
+    from tests.test_features_v2 import _weather
+
+    dayahead, volumes, consumption = data
+    last = dayahead["time_utc"].max()
+    today = last.tz_convert(UTC).date() - timedelta(days=1)
+    now = datetime(today.year, today.month, today.day, 7, 20, tzinfo=UTC)
+    first_run = (last - pd.Timedelta(days=60)).replace(hour=12).to_pydatetime()
+    inputs = {"weather": _weather(load_sources(), first_run, 61)}
+    sources = load_sources().model_copy(update={"model_version": 4})
+    path = live.issue(today, now, dayahead, volumes, consumption, sources, inputs)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["model"] == "lgbm_l1_conformal_v4"
+    assert doc["point_model_days"] == doc["train_days"]
+    assert doc["calibration_days"] == 90
+    assert doc["interval_offsets"][0] < 0 < doc["interval_offsets"][1]
 
 
 def test_issue_uses_the_run_before_when_the_rules_run_never_came(sandbox, data):

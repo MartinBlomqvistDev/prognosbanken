@@ -21,7 +21,12 @@ from prognos.model import (
 )
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
-TABLES = {1: FEATURES_PATH, 2: FEATURES_PATH_V2, 3: FEATURES_PATH_V3}
+TABLES = {
+    1: FEATURES_PATH,
+    2: FEATURES_PATH_V2,
+    3: FEATURES_PATH_V3,
+    4: FEATURES_PATH_V3,
+}
 
 
 def suffix(version: int) -> str:
@@ -62,11 +67,11 @@ def compare(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", default="price", choices=["price"])
-    parser.add_argument("--version", type=int, choices=[1, 2, 3], default=1)
+    parser.add_argument("--version", type=int, choices=[1, 2, 3, 4], default=1)
     args = parser.parse_args()
     version = args.version
     frame = pd.read_parquet(TABLES[version])
-    predictions = rolling_backtest(frame, args.target, TEST_START)
+    predictions = rolling_backtest(frame, args.target, TEST_START, refit=version >= 4)
     predictions.to_parquet(predictions_path(version), index=False)
 
     scores = score_predictions(predictions, frame, args.target)
@@ -88,7 +93,11 @@ def main() -> None:
             f"v{version - 1}",
             f"v{version}",
         )
-        name = "backtest_compare.csv" if version == 2 else "backtest_compare_v3.csv"
+        name = (
+            "backtest_compare.csv"
+            if version == 2
+            else f"backtest_compare_v{version}.csv"
+        )
         comparison.to_csv(RESULTS / name, index=False)
         print()
         print(comparison.round(3).to_string(index=False))

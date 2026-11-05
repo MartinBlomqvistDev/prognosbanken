@@ -89,6 +89,11 @@ class Fitted:
     and 90th percentile offsets, and the interval is the point forecast plus
     those offsets. Residuals come from days the model never saw, which is why
     the interval is honest where the quantile models of the first run were not.
+    From version 4 the point model is then trained again on all the training
+    days, so ``point_days`` equals ``train_days``. In earlier versions
+    ``point_days`` leaves out the held-out days. The offsets still come from the
+    model that never saw those days, so for version 4 the interval is no longer
+    split conformal in the strict sense.
     """
 
     booster: lgb.Booster
@@ -97,6 +102,7 @@ class Fitted:
     offset_high: float
     train_days: int
     calibration_days: int
+    point_days: int
 
     def predict(self, frame: pd.DataFrame) -> pd.DataFrame:
         pred = self.booster.predict(frame[self.features].astype(float))
@@ -111,8 +117,19 @@ class Fitted:
         )
 
 
-def fit(train: pd.DataFrame, features: list[str], target: str) -> Fitted:
-    """Fit the point model and calibrate its interval on held-out recent days."""
+def _train(frame: pd.DataFrame, features: list[str], target: str) -> lgb.Booster:
+    train_set = lgb.Dataset(frame[features].astype(float), label=frame[target])
+    return lgb.train({**PARAMS, "objective": "l1"}, train_set, NUM_ROUNDS)
+
+
+def fit(
+    train: pd.DataFrame, features: list[str], target: str, refit: bool = False
+) -> Fitted:
+    """Fit the point model and calibrate its interval on held-out recent days.
+
+    With ``refit`` the point model is trained again on all the training days,
+    the held-out ones included, once the offsets are known.
+    """
     days = sorted(train["issue_day"].unique())
     if len(days) < MIN_TRAIN_DAYS + CALIBRATION_DAYS:
         raise ValueError(
@@ -121,9 +138,12 @@ def fit(train: pd.DataFrame, features: list[str], target: str) -> Fitted:
     split = days[-CALIBRATION_DAYS]
     core = train[train["issue_day"] < split]
     calib = train[train["issue_day"] >= split]
-    train_set = lgb.Dataset(core[features].astype(float), label=core[target])
-    booster = lgb.train({**PARAMS, "objective": "l1"}, train_set, NUM_ROUNDS)
+    booster = _train(core, features, target)
     residual = calib[target] - booster.predict(calib[features].astype(float))
+    point_days = core["issue_day"].nunique()
+    if refit:
+        booster = _train(train, features, target)
+        point_days = len(days)
     return Fitted(
         booster=booster,
         features=features,
@@ -131,20 +151,25 @@ def fit(train: pd.DataFrame, features: list[str], target: str) -> Fitted:
         offset_high=float(np.quantile(residual, QUANTILES[2])),
         train_days=len(days),
         calibration_days=calib["issue_day"].nunique(),
+        point_days=point_days,
     )
 
 
 def fit_predict_fold(
-    train: pd.DataFrame, test: pd.DataFrame, features: list[str], target: str
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    features: list[str],
+    target: str,
+    refit: bool = False,
 ) -> pd.DataFrame:
     """Fit on the training days and predict the fold with intervals."""
     out = test[["issue_day", "target_utc", "segment", target, f"{target}_lag1d"]].copy()
-    fitted = fit(train, features, target)
+    fitted = fit(train, features, target, refit)
     return pd.concat([out, fitted.predict(test)], axis=1)
 
 
 def rolling_backtest(
-    frame: pd.DataFrame, target: str, test_start: date
+    frame: pd.DataFrame, target: str, test_start: date, refit: bool = False
 ) -> pd.DataFrame:
     """Predict every test month with a model trained on issue days before it.
 
@@ -161,7 +186,7 @@ def rolling_backtest(
             continue
         assert train["issue_day"].max() < fold_start
         assert train["issue_day"].nunique() >= MIN_TRAIN_DAYS
-        fold = fit_predict_fold(train, test, features, target)
+        fold = fit_predict_fold(train, test, features, target, refit)
         fold["fold"] = f"{fold_start:%Y-%m}"
         fold["train_days"] = train["issue_day"].nunique()
         predictions.append(fold)

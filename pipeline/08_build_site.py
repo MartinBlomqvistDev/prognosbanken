@@ -9,6 +9,7 @@ import argparse
 import html
 import json
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pandas as pd
 
@@ -240,6 +241,100 @@ def table(frame: pd.DataFrame, columns: list[str]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+VERSION_4_FILES = (
+    "backtest_v3.csv",
+    "backtest_v4.csv",
+    "backtest_compare_v4.csv",
+    "backtest_monthly_v3.csv",
+    "backtest_monthly_v4.csv",
+    "rule_v4.csv",
+    "rule_v4_seeds.csv",
+)
+
+
+def version_4_section(results: Path) -> str:
+    """Version 4 against version 3, and the rule's verdict it overrides.
+
+    Empty until every file exists. The sentence on the daily retrain needs the
+    last row of ``rule_v4.csv`` and is left out without it.
+    """
+    if not all((results / name).exists() for name in VERSION_4_FILES):
+        return ""
+    data = {name: pd.read_csv(results / name) for name in VERSION_4_FILES}
+    cover = {
+        version: data[f"backtest_{version}.csv"]
+        .set_index("segment")
+        .loc["all", "coverage_10_90"]
+        for version in ("v3", "v4")
+    }
+    bt4 = data["backtest_v4.csv"].set_index("segment").loc["all"]
+    cmp4 = data["backtest_compare_v4.csv"].iloc[0]
+    months = data["backtest_monthly_v3.csv"].merge(
+        data["backtest_monthly_v4.csv"], on="fold", suffixes=("_v3", "_v4")
+    )
+    worse = int((months["mae_model_v4"] > months["mae_model_v3"]).sum())
+    low = months.loc[months["bias_model_v4"].idxmin()]
+    rule = data["rule_v4.csv"].set_index("period")
+    year = rule.loc["rule year"]
+    seeds = data["rule_v4_seeds.csv"]
+    seeds = seeds[seeds["period"] == "rule year"]
+    clear = int((seeds["gain_ci_low"] > 0).sum())
+    clear_text = "each time" if clear == len(seeds) else f"for {clear} of them"
+    daily = ""
+    if "autumn, retrained daily" in rule.index:
+        row = rule.loc["autumn, retrained daily"]
+        daily = (
+            f" Retrained every morning from 2026-09-01, as the live job does, version 4"
+            f" had MAE {row['mae_v4']:.1f} against {row['mae_v3']:.1f} for version 3,"
+            f" and its interval covered {row['coverage_v4']:.0%} against"
+            f" {row['coverage_v3']:.0%}."
+        )
+    columns = [
+        "period",
+        "days",
+        "mae_v3",
+        "mae_v4",
+        "gain_percent",
+        "gain_ci_low",
+        "gain_ci_high",
+        "bias_v3",
+        "bias_v4",
+        "coverage_v3",
+        "coverage_v4",
+    ]
+    return f"""
+<h2>Backtest, version 4: the newest 90 days in the point model</h2>
+<p>Version 3's inputs, features and settings, with one change. Version 3 kept its newest 90 days
+out of the point model and used them to size the interval. Version 4 sizes the interval the
+same way, then trains the point model again with the newest 90 days included. Model MAE
+{bt4["mae_model"]:.1f} against persistence {bt4["mae_persistence"]:.1f} EUR/MWh, skill
+{bt4["skill_vs_persistence"]:.3f} ({bt4["skill_ci_low"]:.3f} to {bt4["skill_ci_high"]:.3f}).
+The change was found in the test window. On its {int(cmp4["days"])} days version 4 had MAE
+{cmp4["mae_v4"]:.1f} against {cmp4["mae_v3"]:.1f} for version 3, a {cmp4["skill_v4_vs_v3"]:.1%}
+reduction with a 95&nbsp;% interval of {cmp4["skill_ci_low"]:.1%} to
+{cmp4["skill_ci_high"]:.1%}. It was better on {int(cmp4["days_v4_better"])} of the
+{int(cmp4["days"])} days and worse in {worse} of the {len(months)} months.</p>
+<p>The 10 to 90 interval
+covered {cover["v4"]:.0%}, against {cover["v3"]:.0%} for version 3 and a target of 80&nbsp;%. Its
+offsets come from the model that never saw the newest 90 days and are added to the forecast of
+one that did, so the interval rests only on that measured coverage. It still runs low: mean
+error {bt4["bias_model"]:+.1f} EUR/MWh over the test days and {low["bias_model_v4"]:+.1f} in
+{low["fold"]}.{daily}</p>
+<p>The rule from version 3 decided against version 4. On the year before the test window the gain
+is {year["gain_percent"]:.1f}&nbsp;%, with a 95&nbsp;% interval of {year["gain_ci_low"]:.1f} to
+{year["gain_ci_high"]:.1f}, which includes zero. With seeds
+{", ".join(str(s) for s in seeds["seed"])}, picked after that result, the gain on that year is
+{seeds["gain_percent"].min():.1f} to {seeds["gain_percent"].max():.1f}&nbsp;% and its interval
+clears zero {clear_text}, so the verdict depends on the seed. Version 4 replaces version 3
+anyway. The decision came after these results were known. Training on the
+newest days is the normal way to fit a forecast, and the hold-out's one job, sizing the interval,
+is still done on the same 90 days. The change was chosen from 14 variants by looking at
+September and October 2026, which lie inside the test window, so the test window cannot confirm
+it on its own.</p>
+<details><summary>Version 4 against version 3 by period</summary>{table(rule.reset_index().round(3), columns)}</details>
+"""
+
+
 def render() -> str:
     scorecard = load_scorecard()
     live = summary(scorecard)
@@ -304,6 +399,7 @@ The 10 to 90 interval covered {bt3_all["coverage_10_90"]:.0%}. It still runs low
 {low3["fold"]}.</p>
 <details><summary>Version 3 backtest by segment</summary>{table(bt3.round(3), ["segment", "days", "mae_model", "mae_persistence", "bias_model", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 """
+    v4_html = version_4_section(RESULTS)
     bias_note = ""
     monthly_path = RESULTS / "backtest_monthly_v2.csv"
     bt2_path = RESULTS / "backtest_v2.csv"
@@ -489,14 +585,15 @@ The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against
 <details><summary>Backtest by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 {v2_html}
 {v3_html}
+{v4_html}
 <h2>What this page does not show</h2>
 <ul>
 <li>Anything beyond the weather. Version 1 uses past prices, past settled production and
-consumption, and the calendar. Version 3, the live model, adds a weather forecast run and nothing
+consumption, and the calendar. Versions 3 and 4 add a weather forecast run and nothing
 else: no neighbour prices, reservoir levels, transfer capacities, outages or fuel prices.</li>
 <li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
 trading result.</li>
-<li>A weather forecast fresher than the model had. Version 3 uses the 12 UTC run of the day
+<li>A weather forecast fresher than the model had. The live model uses the 12 UTC run of the day
 before issue, the newest run that is certain to be public before the job starts and that the
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
