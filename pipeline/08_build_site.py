@@ -17,9 +17,12 @@ from prognos.config import load_sources
 from prognos.inputs import run_utc_for
 from prognos.live import (
     FORECASTS_DIR,
+    MODEL_NAMES,
+    READING_DAYS,
     ROOT,
     gate_closure_utc,
     load_scorecard,
+    reading,
     summary,
 )
 
@@ -162,6 +165,61 @@ def forecast_section(
 {weather_line(document)}
 <p class="muted">sha256 of the rows: <code>{document["rows_sha256"][:16]}…</code>; the commit that
 added <code>forecasts/{document["issue_day"]}.json</code> is the timestamp.</p>"""
+
+
+VERDICTS = {
+    "better": "The interval is above zero, so by the rule written in advance the model is "
+    "better than persistence.",
+    "not shown": "The interval includes zero, so by the rule written in advance the model is "
+    "not shown to be better than persistence.",
+    "worse": "The whole interval is below zero: persistence did better, and by the rule "
+    "written in advance the model is not better than it.",
+}
+
+
+def live_headline(live: dict, era: dict | None, version: int, test: dict) -> str:
+    """The live version's own days and the test written in advance.
+
+    Totals pooled across versions never appear here; each version has its row
+    in the table of eras.
+    """
+    record = (
+        f" Across the whole record: {days(live['days_missed'])} without a forecast, and "
+        f"{days(live['days_late'])} with a late forecast, issued after gate closure and "
+        "excluded."
+    )
+    if era is None:
+        return (
+            f"Version {version} has no scored day yet. Earlier versions are in the table "
+            f"below.{record}"
+        )
+    bias = ""
+    if "bias_model" in era:
+        bias = (
+            f" Mean error {era['bias_model']:+.1f} EUR/MWh against "
+            f"{era['bias_persistence']:+.1f} for yesterday's curve; negative is too low."
+        )
+    text = (
+        f"Version {version} since {era['first_issue_day']}: {days(era['days_scored'])} "
+        f"scored. Model MAE {era['mae_model']:.1f} against persistence "
+        f"{era['mae_persistence']:.1f} EUR/MWh, skill {era['skill_vs_persistence']:.2f}."
+        f"{bias} It beat yesterday's curve on {era['days_model_beat_persistence']} of "
+        f"{days(era['days_scored'])}."
+    )
+    if test["verdict"] == "pending":
+        verdict = (
+            f" The test set in advance needs {READING_DAYS} scored days of version "
+            f"{version}, and {test['days_scored']} are in."
+        )
+    else:
+        verdict = (
+            f" Its first {READING_DAYS} scored days ran from {test['first_issue_day']} to "
+            f"{test['last_issue_day']}. Over them skill was {test['skill']:.3f}, with a "
+            f"95&nbsp;% interval of {test['skill_ci_low']:.3f} to "
+            f"{test['skill_ci_high']:.3f}. "
+            f"{VERDICTS[test['verdict']]}"
+        )
+    return text + verdict + record
 
 
 def tails_paragraph(live: dict) -> str:
@@ -347,7 +405,12 @@ def render() -> str:
     bt_all = backtest[backtest["segment"] == "all"].iloc[0]
     built = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     forecast_html = forecast_section(latest_forecast(), datetime.now(UTC), scorecard)
-    tails_html = tails_paragraph(live)
+    model = MODEL_NAMES[SOURCES.model_version]
+    era = next((e for e in live["eras"] if e["model"] == model), None)
+    headline = live_headline(
+        live, era, SOURCES.model_version, reading(scorecard, model)
+    )
+    tails_html = tails_paragraph(era) if era else ""
     bt_tails = ""
     if "peak_hit_rate_model" in backtest.columns:
         bt_tails = (
@@ -435,26 +498,6 @@ better on {int(cmp["days_v2_better"])} of {int(cmp["days"])} days.
 The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
 <details><summary>Version 2 backtest by segment</summary>{table(bt2.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 """
-
-    bias_sentence = ""
-    if "bias_model" in live:
-        bias_sentence = (
-            f"Mean error {live['bias_model']:+.1f} EUR/MWh against "
-            f"{live['bias_persistence']:+.1f} for yesterday's curve; negative is too low. "
-        )
-    if live["days_scored"]:
-        headline = (
-            f"{days(live['days_scored'])} scored. Model MAE {live['mae_model']:.1f} against "
-            f"persistence {live['mae_persistence']:.1f} EUR/MWh, skill "
-            f"{live['skill_vs_persistence']:.2f}. {bias_sentence}"
-            f"The model beat yesterday's curve on {live['days_model_beat_persistence']} of "
-            f"{days(live['days_scored'])}. {days(live['days_missed'])} with no forecast issued, "
-            f"{live['days_late']} issued after gate closure and excluded."
-        )
-    else:
-        headline = (
-            "No live days scored yet. The backtest below is the only number so far."
-        )
 
     live_table = (
         table(

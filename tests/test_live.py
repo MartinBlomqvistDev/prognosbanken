@@ -84,6 +84,44 @@ def test_score_all_scores_and_marks_missed_days(sandbox, data):
     assert s["days_scored"] == 1 and s["days_missed"] == 2
 
 
+def _card(model: str, n: int, model_mae: float, persistence_mae: float, start=0):
+    return pd.DataFrame(
+        [
+            {
+                "issue_day": (
+                    date(2026, 11, 6) + timedelta(days=start + i)
+                ).isoformat(),
+                "status": "scored",
+                "model": model,
+                "mae_model": model_mae + (i % 5),
+                "mae_persistence": persistence_mae + (i % 7),
+            }
+            for i in range(n)
+        ]
+    )
+
+
+def test_reading_waits_for_thirty_days_of_the_live_model_only():
+    older = _card("lgbm_l1_conformal_v3", 40, 10.0, 30.0, start=-60)
+    newer = _card("lgbm_l1_conformal_v4", 29, 10.0, 30.0)
+    out = live.reading(pd.concat([older, newer]), "lgbm_l1_conformal_v4")
+    assert out["verdict"] == "pending" and out["days_scored"] == 29
+    assert live.reading(pd.DataFrame(), "lgbm_l1_conformal_v4")["days_scored"] == 0
+
+
+def test_reading_judges_the_first_thirty_days_by_the_interval():
+    v4 = "lgbm_l1_conformal_v4"
+    good = _card(v4, 30, 10.0, 30.0)
+    late_disaster = _card(v4, 1, 500.0, 1.0, start=30)
+    out = live.reading(pd.concat([good, late_disaster]), v4)
+    assert out["verdict"] == "better" and out["skill_ci_low"] > 0
+    assert out["last_issue_day"] == "2026-12-05"
+    assert live.reading(_card(v4, 30, 30.0, 10.0), v4)["verdict"] == "worse"
+    mixed = _card(v4, 30, 20.0, 20.0)
+    mixed["mae_model"] = [5.0, 35.0] * 15
+    assert live.reading(mixed, v4)["verdict"] == "not shown"
+
+
 def test_score_one_rejects_tampered_rows():
     doc = {
         "issue_day": "2026-01-01",

@@ -33,7 +33,7 @@ from prognos.features import (
 )
 from prognos.inputs import allowed_run
 from prognos.metrics import day_metrics, tail_summary
-from prognos.model import add_derived, feature_columns, fit
+from prognos.model import add_derived, feature_columns, fit, paired_skill
 
 ROOT = Path(__file__).resolve().parents[2]
 FORECASTS_DIR = ROOT / "forecasts"
@@ -75,6 +75,7 @@ FEATURE_GROUPS = {
 }
 TARGET = "price"
 DRIVERS_SHOWN = 5
+READING_DAYS = 30
 
 
 class LateIssueError(RuntimeError):
@@ -388,6 +389,45 @@ def eras(scorecard: pd.DataFrame) -> list[dict]:
     for model, part in scored.groupby("model", sort=False):
         out.append({"model": model, **_scored_totals(part)})
     return sorted(out, key=lambda e: e["first_issue_day"])
+
+
+def reading(scorecard: pd.DataFrame, model: str) -> dict:
+    """The test written in advance: ``model``'s skill over its first 30 scored days.
+
+    The model counts as better than persistence only if the 95 % bootstrap
+    interval of its skill over those days excludes zero. Until the 30th scored
+    day the verdict is pending, and days after it never enter.
+    """
+    out = {
+        "model": model,
+        "days_needed": READING_DAYS,
+        "days_scored": 0,
+        "verdict": "pending",
+    }
+    if scorecard.empty:
+        return out
+    scored = scorecard[scorecard["status"] == "scored"].copy()
+    if "model" not in scored.columns:
+        scored["model"] = MODEL_NAME
+    scored = scored[scored["model"].fillna(MODEL_NAME) == model]
+    scored = scored.sort_values("issue_day").head(READING_DAYS)
+    out["days_scored"] = int(len(scored))
+    if len(scored) < READING_DAYS:
+        return out
+    skill, low, high = paired_skill(scored["mae_model"], scored["mae_persistence"])
+    out.update(
+        {
+            "first_issue_day": str(scored["issue_day"].iloc[0]),
+            "last_issue_day": str(scored["issue_day"].iloc[-1]),
+            "mae_model": round(float(scored["mae_model"].mean()), 3),
+            "mae_persistence": round(float(scored["mae_persistence"].mean()), 3),
+            "skill": round(skill, 3),
+            "skill_ci_low": round(low, 3),
+            "skill_ci_high": round(high, 3),
+            "verdict": "better" if low > 0 else "worse" if high < 0 else "not shown",
+        }
+    )
+    return out
 
 
 def summary(scorecard: pd.DataFrame) -> dict:

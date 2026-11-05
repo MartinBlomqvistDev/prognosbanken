@@ -104,6 +104,34 @@ def test_version_4_section_reads_the_rule_and_survives_a_missing_row(site, tmp_p
     assert site.version_4_section(tmp_path) == ""
 
 
+def test_headline_reports_the_live_version_and_never_a_pooled_total(site):
+    era = {
+        "model": "lgbm_l1_conformal_v4",
+        "first_issue_day": "2026-11-06",
+        "days_scored": 3,
+        "mae_model": 12.0,
+        "mae_persistence": 24.0,
+        "skill_vs_persistence": 0.5,
+        "days_model_beat_persistence": 2,
+    }
+    record = {"days_missed": 1, "days_late": 1, "mae_model": 999.0}
+    pending = {"verdict": "pending", "days_scored": 3}
+    text = site.live_headline(record, era, 4, pending)
+    assert "Version 4 since 2026-11-06" in text and "3 are in" in text
+    assert "999" not in text
+    done = {
+        "verdict": "not shown",
+        "days_scored": 30,
+        "first_issue_day": "2026-11-06",
+        "last_issue_day": "2026-12-05",
+        "skill": 0.05,
+        "skill_ci_low": -0.1,
+        "skill_ci_high": 0.2,
+    }
+    assert "not shown to be better" in site.live_headline(record, era, 4, done)
+    assert "no scored day yet" in site.live_headline(record, None, 4, pending)
+
+
 def test_the_page_renders_from_the_committed_record(site):
     page = site.render()
     assert "<h2>Latest forecast</h2>" in page
