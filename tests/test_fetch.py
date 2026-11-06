@@ -13,7 +13,6 @@ from prognos.fetch import (
     months_between,
     parse_dayahead,
     parse_esett,
-    parse_mimer_mfrr,
 )
 
 TZ = ZoneInfo("Europe/Stockholm")
@@ -36,15 +35,6 @@ DAYAHEAD_BODY = b"""[
   "time_start":"2026-10-26T00:15:00+01:00","time_end":"2026-10-26T00:30:00+01:00"}
 ]"""
 
-MIMER_BODY = (
-    "﻿Period;Elområde;mFRR Upp Volym SA (MW);mFRR Upp Volym DA (MW);mFRR Upp Pris;"
-    "mFRR Ner Volym SA (MW);mFRR Ner Volym DA (MW);mFRR Ner Pris;"
-    "Publiceringstidpunkt;\n"
-    "2026-10-19 00:00;SN1;0;0;64,770;36;0;1,530;2026-10-21 21:56\n"
-    "2026-10-19 00:00;SN4;65;0;156,500;0;0;117,650;2026-10-21 21:56\n"
-    "Summa;\n"
-)
-
 
 def test_parse_esett_prices_is_utc_and_sorted():
     frame = parse_esett(ESETT_PRICE_BODY, "esett_prices")
@@ -65,22 +55,6 @@ def test_parse_dayahead_converts_to_utc_and_mwh():
     assert frame.loc[0, "time_utc"] == datetime(2026, 10, 25, 23, 0, tzinfo=UTC)
     assert frame.loc[0, "eur_per_mwh"] == pytest.approx(4.8)
     assert frame.loc[1, "sek_per_mwh"] == pytest.approx(145.64)
-
-
-def test_parse_mimer_handles_bom_decimal_comma_and_local_time():
-    frame = parse_mimer_mfrr(MIMER_BODY, TZ)
-    assert len(frame) == 2
-    se4 = frame[frame["area"] == "SE4"].iloc[0]
-    assert se4["up_price"] == pytest.approx(156.5)
-    assert se4["down_price"] == pytest.approx(117.65)
-    # 2026-10-19 00:00 CEST is 2026-10-18 22:00 UTC
-    assert se4["time_utc"] == datetime(2026, 10, 18, 22, 0, tzinfo=UTC)
-    assert se4["published_utc"] == datetime(2026, 10, 21, 19, 56, tzinfo=UTC)
-
-
-def test_parse_mimer_rejects_unknown_header():
-    with pytest.raises(ValueError):
-        parse_mimer_mfrr("Period;Other;\n2026-01-01 00:00;x\n", TZ)
 
 
 def test_months_between_and_completeness():

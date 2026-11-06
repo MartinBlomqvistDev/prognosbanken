@@ -67,7 +67,6 @@ class Source(_Strict):
     mba: str | None = None
     resolution_minutes: int | None = Field(default=None, gt=0)
     first_day: date | None = None
-    constraint_area_id: int | None = None
     # Open-Meteo single runs
     model: str | None = None
     run_hour_utc: int | None = Field(default=None, ge=0, le=23)

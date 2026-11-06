@@ -7,10 +7,8 @@ data/*
 !data/raw/
 data/raw/*
 !data/raw/openmeteo_ifs/
-!data/raw/entsoe_dayahead_prices/
-!data/raw/entsoe_reservoir/
-!data/raw/entsoe_generation_forecast/
 !data/raw/entsoe_load_forecast/
+!data/raw/NOTICE.md
 results/*
 !results/.gitkeep
 !results/baselines.csv
@@ -30,6 +28,4 @@ results/*
 !results/rule_v4_seeds.csv
 !results/forecast_publication.csv
 .env
-CLAUDE.md
-STATUS.md
 .wrangler/

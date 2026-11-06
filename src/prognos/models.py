@@ -77,23 +77,6 @@ class DayAheadPrice(_Row):
     _end = field_validator("time_end")(_require_utc)
 
 
-class MfrrEnergyRow(_Row):
-    """One hour of the mFRR energy activation market for one area."""
-
-    period_utc: datetime
-    area: str = Field(min_length=3)
-    up_volume_sa_mw: float | None
-    up_volume_da_mw: float | None
-    up_price: float | None
-    down_volume_sa_mw: float | None
-    down_volume_da_mw: float | None
-    down_price: float | None
-    published_utc: datetime
-
-    _p = field_validator("period_utc")(_require_utc)
-    _q = field_validator("published_utc")(_require_utc)
-
-
 class OpenMeteoLocation(_Row):
     """One location of a multi-location Open-Meteo reply; ``hourly`` has the series."""
 
@@ -120,6 +103,5 @@ ESETT_PRICES = TypeAdapter(list[EsettPrice])
 ESETT_VOLUMES = TypeAdapter(list[EsettVolume])
 ESETT_CONSUMPTION = TypeAdapter(list[EsettConsumption])
 DAYAHEAD_PRICES = TypeAdapter(list[DayAheadPrice])
-MFRR_ROWS = TypeAdapter(list[MfrrEnergyRow])
 OPENMETEO_LOCATIONS = TypeAdapter(list[OpenMeteoLocation])
 ENTSOE_ROWS = TypeAdapter(list[EntsoeRow])

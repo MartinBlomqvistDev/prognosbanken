@@ -1,5 +1,5 @@
 # Every source the pipeline reads, with the availability rule that the leakage
-# test enforces. Verified by live requests on 2026-10-26; see PLAN section 2.
+# test enforces. Verified by live requests on 2026-10-26.
 #
 # availability: how long after the end of an interval its value is treated as
 # public. Conservative where the source carries no publication timestamp.
@@ -35,12 +35,6 @@ sources:
     first_day: "2022-11-01"
     availability: {kind: "published_at_local", day_offset: -1, time: "13:00"}
     note: "Mirror of the day-ahead auction. Primary source is ENTSO-E once a token exists."
-  mimer_mfrr_energy:
-    url: "https://mimer.svk.se/ManualFrequencyRestorationReserveActivationCM/DownloadText"
-    constraint_area_id: 4
-    first_day: "2025-03-04"
-    availability: {kind: "publication_column", column: "Publiceringstidpunkt"}
-    note: "mFRR energy activation market, hourly rows per area, publication time per row."
 
   # Version 2 inputs. Verified by live requests on 2026-10-29; see PLAN_V2.md.
   openmeteo_ifs:

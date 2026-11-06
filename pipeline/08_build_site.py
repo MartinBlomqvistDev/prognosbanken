@@ -125,7 +125,8 @@ def weather_line(document: dict) -> str:
         else " The rule's run was missing from the archive, so this one is older."
     )
     return (
-        f'<p class="muted">Weather: ECMWF IFS run of {run[:16].replace("T", " ")} UTC.'
+        f'<p class="muted">Weather: ECMWF IFS run of {run[:16].replace("T", " ")} UTC, '
+        '<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>.'
         f"{note}</p>"
     )
 
@@ -641,13 +642,24 @@ before issue, the newest run that is certain to be public before the job starts 
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
-carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
+carry a hash of their rows; scorecard files are written once. The one exception: on 2026-10-29
+the scorecard of 2026-10-28 was changed by hand from scored to late, when that status was
+introduced, and its scores stayed as they were. The git history is the audit trail.
 A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
 late and counts for nothing.</li>
 </ul>
-<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät, ENTSO-E
-Transparency Platform. Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>
-(CC BY 4.0). Code and every forecast ever issued: the repository this page is served from.</p>
+<p class="muted">Sources: settled production and consumption from eSett open data (CC0).
+Day-ahead prices from <a href="https://www.elprisetjustnu.se">Elpriset just nu.se</a>, as
+published on the ENTSO-E Transparency Platform.
+<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0). This service is
+based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF).
+Source www.ecmwf.int. This ECMWF data is published under a
+<a href="https://creativecommons.org/licenses/by/4.0/">Creative Commons Attribution 4.0
+International (CC BY 4.0)</a>.
+ECMWF does not accept any liability whatsoever for any error or omission in the data, their
+availability, or for any loss or damage arising from their use. Changes: six points and eight
+variables of each day's 12 UTC run, turned into model features. Code and every forecast ever
+issued: the repository this page is served from.</p>
 </body>
 </html>
 """

@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pandas as pd
 import pytest
 
@@ -159,3 +160,15 @@ def test_run_for_issue_day_is_noon_the_day_before():
     assert run_utc_for(date(2026, 10, 30), source) == datetime(
         2026, 10, 29, 12, tzinfo=UTC
     )
+
+
+def test_an_entsoe_error_never_shows_the_token(monkeypatch):
+    from prognos import inputs
+
+    monkeypatch.setenv("ENTSOE_TOKEN", "not-a-real-token")
+    monkeypatch.setattr(inputs.time_module, "sleep", lambda seconds: None)
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401)))
+    with pytest.raises(RuntimeError) as error:
+        inputs._entsoe_get(client, "https://web-api.tp.entsoe.eu/api", {"a": "b"})
+    assert "401" in str(error.value)
+    assert "not-a-real-token" not in str(error.value)

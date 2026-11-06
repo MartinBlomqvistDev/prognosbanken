@@ -1,18 +1,45 @@
 # Prognosbanken SE4
 
-Daily public forecasts for the SE4 electricity market, scored against naive
-baselines on a record that is never edited.
+A forecast of tomorrow's day-ahead electricity price for SE4, southern Sweden,
+issued every morning before the auction and scored against yesterday's prices
+when the result is out. Each forecast is committed to this repository before
+the auction closes, with a sha256 of its rows. The one hand edit to the record
+is described under The live loop.
 
-Status 2026-11-05: live since 2026-10-28. Contracts, fetchers with a monthly
-cache, a feature table with a leakage test over every row, the baselines, a
-price model backtested month by month against them with conformal intervals,
-and the live loop: a daily job that issues one forecast before the auction,
-scores it the same afternoon and rebuilds `docs/index.html`. Version 2, with
-forecast inputs, issues from 2026-10-30. The two days before it on the record
-are version 1: one late, one missed, no valid forecast. Version 2's first two
-scored days missed by about 100 EUR/MWh; the section on its known weakness
-says why. Version 3 replaces it from 2026-11-01. From 2026-11-06 version 4
-takes over: the same inputs, with the newest 90 days in the point model.
+Live page: https://martinblomqvistdev.github.io/prognosbanken/
+
+## Where it stands
+
+As of 2026-12-07:
+
+- The live model is version 4: LightGBM on past prices, settled production and
+  consumption, the calendar and an archived ECMWF weather run. It issued its
+  first forecast on 2026-11-06.
+- The test was written in advance. Version 4 counts as better than yesterday's
+  prices only if the 95 % bootstrap interval of its skill over its first 30
+  scored days excludes zero. It passed. From 2026-11-06 to 2026-12-05 version 4
+  had MAE 47.7 EUR/MWh against 69.6 for yesterday's prices. Its skill was
+  0.314, with a 95 % interval of 0.158 to 0.462. No day was missed or late.
+- On the backtest, 488 days from July 2025 to October 2026, version 4 has MAE
+  24.3 EUR/MWh against 34.7 for yesterday's prices, a skill of 0.300 (0.263
+  to 0.333). That window was looked at many times while the model was built,
+  so only the live record is a clean test.
+- The earlier versions stay on the record as their own eras. Version 1 issued
+  one late forecast and missed a day. Version 2 missed by about 100 EUR/MWh on
+  both its scored days and lost both to yesterday's prices. Version 3 trailed
+  yesterday's prices over five days, MAE 48.2 against 35.6, and beat them on
+  one.
+- Running cost is zero.
+
+## What is in the repository
+
+- `forecasts/`: one file per issue day, written once before the auction.
+- `scorecard/`: one file per scored day, written once the truth is complete.
+- `docs/index.html`: the page, rebuilt by every run.
+- `results/`: the backtest tables quoted below.
+- `pipeline/`: the numbered steps, and `src/prognos/`: the code they call.
+- `data/raw/`: archived third-party data; `data/raw/NOTICE.md` has the
+  licences.
 
 ## The task
 
@@ -37,7 +64,99 @@ lag that turns public one hour after the summer issue time, and a 24-hour UTC
 shift that crosses a local day boundary on the 25-hour autumn day. Lags now
 step back in local calendar days.
 
-## First measured result: the baselines
+## The live loop
+
+`.github/workflows/daily.yml` runs on GitHub's free runners:
+
+- 07:20 UTC: fetch, build features, issue the forecast for tomorrow as
+  `forecasts/YYYY-MM-DD.json`, rebuild `docs/index.html`, commit. The file
+  carries the issue time and a sha256 of its rows; the commit lands hours
+  before the auction's gate closure at 12:00 CET. A second run on the same day
+  is a no-op.
+- 09:05 UTC: the morning job again, as a second chance. It does nothing if the
+  first run left a forecast.
+- 13:45 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
+  every forecast whose truth is complete, write a `no_forecast` row for any day
+  the morning job did not run, rebuild `docs/index.html`, commit.
+
+The clock is part of the rule. The issuer refuses to run at or after gate
+closure, and a forecast file whose issue time is past it is scored with status
+`late`: kept in the record, counted in nothing. That status exists because of
+2026-10-28, the first live day, when GitHub's scheduler started the morning job
+at 14:07 UTC, six and three quarter hours after its cron time and two hours
+after the auction result was public. The forecast it issued is on the record
+as late.
+
+Since then the workflow is started on the minute by a Cloudflare Worker with a
+cron trigger (`trigger/`), which calls the GitHub `workflow_dispatch` API with a
+token scoped to this one repository. GitHub's own cron stays for the afternoon
+job only, as a second chance to score: it runs hours late on this repository,
+which is too late to issue. Runs queue behind each other, and each one starts
+from the tip of its branch.
+
+An outage at a source should not cost a day. On 2026-11-02 the afternoon run
+could not reach Open-Meteo for eight minutes and failed, although scoring reads
+no weather. The scorer now fetches only the prices, and what it cannot score
+waits for the next run. The morning job tries each source three times, 15
+minutes apart, then carries on with what the cache holds. If the weather run
+never came it uses an older one, and the forecast file and the page say so. A
+missing feature makes the issuer refuse, the second run tries again, and a day
+that stays without a forecast turns the afternoon run red. The forecast is
+committed even if the page fails to build.
+
+Forecast and scorecard files are written once, and summaries are recomputed from
+them. One file was changed by hand. On 2026-10-29 the scorecard of 2026-10-28
+went from `scored` to `late`, when that status was introduced (commit 259b1df);
+its scores stayed as they were. Commits before 2026-12-07 also hold three
+folders of ENTSO-E data: neighbour prices, reservoir levels, and wind and solar
+forecasts. Their terms do not cover republishing them here, so they were
+removed from the tree that day. The history itself was left as it is, because
+the Actions runs that timestamp each forecast point at those commits. The
+Actions history also holds rehearsal runs on throwaway branches. Their
+forecasts never entered the record; one of them is a version 4 forecast for
+2026-11-05. The daily workflow's run 69 was scheduled on 2026-11-11 and still
+shows as queued with no jobs. It never started. GitHub would not cancel it.
+The page is served from `docs/` by GitHub Pages.
+
+The page shows the latest forecast while the auction is still open: the curve,
+the 10 to 90 band, yesterday's curve beside it, and the five features that
+moved the forecast most, as LightGBM's mean contribution over the 24 hours.
+The forecast file carries the same list and names the weather run it used, so
+the reasons are timestamped with the numbers.
+
+Beside MAE, every scored day records what MAE hides: the mean error with its
+sign, whether the model placed the day's peak and trough within an hour of the
+truth, and whether it called the hours that cleared below zero. It also
+records what a toy battery (1 MW,
+1 MWh, one cycle a day, 90 % round trip) earned when scheduled on the
+forecast, on yesterday's curve, and with perfect foresight. Persistence is
+reported on every one of them.
+
+This paragraph was first written on 2026-10-29, before the first valid
+forecast was scored, and every change to it is in the git history. The live
+model counts as better than persistence only if the 95 % bootstrap interval of
+its skill over the first 30 scored days excludes zero. If it does not, the page
+says so. The start of the 30 days has moved twice, each time to a new version's
+first forecast. Version 2 was replaced after two scored days and version 3
+after five, both times while the outgoing version trailed persistence. The 30
+days now count from version 4's first forecast, the earlier days stay on the
+record as their own eras, and the model is not changed again before the
+reading.
+
+`pipeline/replay_month_ends.py` walks the live loop day by day over month ends
+and clock changes, against recorded sources cut to what was public at each
+moment. It found 17 defects on three month ends before the fetch was fixed and
+none after.
+
+Running cost: zero. Every source is free, state lives in the repo, the runner
+is GitHub's and the trigger is on Cloudflare's free plan.
+
+## How the model got here
+
+The baselines and four versions, in the order they were built and measured,
+with the failures kept in.
+
+### First measured result: the baselines
 
 Issue days 2022-11-09 to 2026-10-26, 1 448 days, 34 752 target hours. Test
 window is issue days from 2025-07-01. The 15-minute day-ahead market begins
@@ -63,12 +182,11 @@ What the table says before any model exists:
   that does not beat 157 MWh/h has learned less than the calendar.
 - For wind, neither baseline knows anything: five-day-old wind is close to
   noise. This is the target where a weather forecast feature must carry the
-  whole result, and the one where the backtest cannot yet be honest, because
-  archived weather forecasts are not loaded (see the plan, open point 1).
+  whole result. Version 2 below adds archived weather forecasts.
 
 Full table with RMSE and both windows: `results/baselines.csv`.
 
-## Second measured result: the price model against the bar
+### Second measured result: the price model against the bar
 
 Gradient boosting (LightGBM, L1 objective, 800 rounds, hyperparameters fixed in
 `src/prognos/model.py` before the first run and never tuned on the test
@@ -92,8 +210,8 @@ through 2026-10-26, gave 28.4 against 34.4 on 483 days, skill 0.174.
 What the table says:
 
 - The model beats yesterday's curve by 17 % on the test window and in each of
-  the sixteen months separately (`results/backtest_monthly.csv`). The kill
-  criterion in the plan, an interval clear of zero, is met.
+  the sixteen months separately (`results/backtest_monthly.csv`). The
+  criterion set before the run, an interval clear of zero, is met.
 - It is a lag-and-calendar model: it knows no weather and no fuel price. The
   17 % is what the recent price history alone is worth. The gap to a real
   trader's desk is the forecasts of wind, load and transfer capacity. Version 2
@@ -115,7 +233,7 @@ What the table says:
 Predictions per hour are in `data/features/predictions_price.parquet` after a
 run; scores in `results/backtest.csv`.
 
-## Third measured result: what the forecast inputs buy
+### Third measured result: what the forecast inputs buy
 
 Version 2 keeps the model and adds three inputs, each with its own
 availability stamp (`PLAN_V2.md` has the sources and the reasons):
@@ -172,7 +290,7 @@ negative hour in four is seen coming. A fresher weather run would probably
 buy more. The archive cannot reproduce one, so the live forecast would then
 be a different model from the one tested.
 
-## Known weakness: too low when prices are high
+### Known weakness: too low when prices are high
 
 Version 2's first two scored days missed by about 100 EUR/MWh, and yesterday's
 curve was nearly right both times. Daily means in EUR/MWh:
@@ -208,7 +326,7 @@ mean instead of the price level. It won 2 % on the test window, where the idea
 came from. On the year before the test window it made no difference: -0.2 %,
 with a 95 % interval of -2.3 to +1.9 %.
 
-## Fourth measured result: version 3
+### Fourth measured result: version 3
 
 Version 3 is version 1's inputs plus the weather run, on the whole price
 history. Days before March 2024 keep their row with the weather missing, which
@@ -261,7 +379,7 @@ tree samples columns by position. A difference under half a percent on these
 tables means nothing. The test window has now been looked at more than once, so
 these numbers are no longer a clean test. The live record is.
 
-## Fifth measured result: version 4
+### Fifth measured result: version 4
 
 Version 4 keeps version 3's inputs, features and settings and changes one
 thing. Version 3 kept its newest 90 days out of the point model and used them
@@ -322,83 +440,6 @@ Because it trains on the newest days, whose settled consumption eSett still
 revises for about a week, a rerun on later data does not reproduce a version 4
 forecast exactly. The committed forecast file is the record.
 
-## The live loop
-
-`.github/workflows/daily.yml` runs on GitHub's free runners:
-
-- 07:20 UTC: fetch, build features, issue the forecast for tomorrow as
-  `forecasts/YYYY-MM-DD.json`, rebuild `docs/index.html`, commit. The file
-  carries the issue time and a sha256 of its rows; the commit lands hours
-  before the auction's gate closure at 12:00 CET. A second run on the same day
-  is a no-op.
-- 09:05 UTC: the morning job again, as a second chance. It does nothing if the
-  first run left a forecast.
-- 13:45 UTC: fetch the auction result, write `scorecard/YYYY-MM-DD.json` for
-  every forecast whose truth is complete, write a `no_forecast` row for any day
-  the morning job did not run, rebuild `docs/index.html`, commit.
-
-The clock is part of the rule. The issuer refuses to run at or after gate
-closure, and a forecast file whose issue time is past it is scored with status
-`late`: kept in the record, counted in nothing. That status exists because of
-2026-10-28, the first live day, when GitHub's scheduler started the morning job
-at 14:07 UTC, six and three quarter hours after its cron time and two hours
-after the auction result was public. The forecast it issued is on the record
-as late.
-
-Since then the workflow is started on the minute by a Cloudflare Worker with a
-cron trigger (`trigger/`), which calls the GitHub `workflow_dispatch` API with a
-token scoped to this one repository. GitHub's own cron stays for the afternoon
-job only, as a second chance to score: it runs hours late on this repository,
-which is too late to issue. Runs queue behind each other, and each one starts
-from the tip of its branch.
-
-An outage at a source should not cost a day. On 2026-11-02 the afternoon run
-could not reach Open-Meteo for eight minutes and failed, although scoring reads
-no weather. The scorer now fetches only the prices, and what it cannot score
-waits for the next run. The morning job tries each source three times, 15
-minutes apart, then carries on with what the cache holds. If the weather run
-never came it uses an older one, and the forecast file and the page say so. A
-missing feature makes the issuer refuse, the second run tries again, and a day
-that stays without a forecast turns the afternoon run red. The forecast is
-committed even if the page fails to build.
-
-Nothing is ever rewritten. Summaries are recomputed from the files. The page is
-served from `docs/` by GitHub Pages once the repository is public; on a private
-repository it is only a committed file.
-
-The page shows the latest forecast while the auction is still open: the curve,
-the 10 to 90 band, yesterday's curve beside it, and the five features that
-moved the forecast most, as LightGBM's mean contribution over the 24 hours.
-The forecast file carries the same list and names the weather run it used, so
-the reasons are timestamped with the numbers.
-
-Beside MAE, every scored day records what MAE hides: the mean error with its
-sign, whether the model placed the day's peak and trough within an hour of the
-truth, and whether it called the hours that cleared below zero. It also
-records what a toy battery (1 MW,
-1 MWh, one cycle a day, 90 % round trip) earned when scheduled on the
-forecast, on yesterday's curve, and with perfect foresight. Persistence is
-reported on every one of them.
-
-This paragraph was first written on 2026-10-29, before the first valid
-forecast was scored, and every change to it is in the git history. The live
-model counts as better than persistence only if the 95 % bootstrap interval of
-its skill over the first 30 scored days excludes zero. If it does not, the page
-says so. The start of the 30 days has moved twice, each time to a new version's
-first forecast. Version 2 was replaced after two scored days and version 3
-after five, both times while the outgoing version trailed persistence. The 30
-days now count from version 4's first forecast, the earlier days stay on the
-record as their own eras, and the model is not changed again before the
-reading.
-
-`pipeline/replay_month_ends.py` walks the live loop day by day over month ends
-and clock changes, against recorded sources cut to what was public at each
-moment. It found 17 defects on three month ends before the fetch was fixed and
-none after.
-
-Running cost: zero. Every source is free, state lives in the repo, the runner
-is GitHub's and the trigger is on Cloudflare's free plan.
-
 ## Data
 
 Every source is public. `config/sources.yaml` lists each with its availability
@@ -406,13 +447,25 @@ rule. `results/data_gaps.csv` reports coverage per source; the "missing
 intervals" count for eSett before 2023-05-22 is the hourly settlement period
 and is expected.
 
-ENTSO-E's API needs a free token, `ENTSOE_TOKEN`, in `.env` locally and as a
-repository secret for the job. Since version 3 the forecast uses no ENTSO-E
-data, so the job reads it only for the measurement below, and a failure there
-cannot stop the forecast. Weather data by Open-Meteo.com, CC BY 4.0,
-non-commercial. The archived runs and the ENTSO-E documents are committed
-under `data/raw/` (a few MB) so that a fresh runner fetches only the months
-still open; eSett and the price mirror are refetched from their monthly caches.
+- Day-ahead prices: [Elpriset just nu.se](https://www.elprisetjustnu.se),
+  which takes them from the ENTSO-E Transparency Platform, where the auction
+  results are published.
+- Settled production and consumption: eSett open data, CC0.
+- Weather: ECMWF IFS runs archived by Open-Meteo.
+  [Weather data by Open-Meteo.com](https://open-meteo.com/), CC BY 4.0,
+  fetched through Open-Meteo's free API, which is for non-commercial use.
+  This service is based on data and products of the European Centre for
+  Medium-Range Weather Forecasts (ECMWF). Source www.ecmwf.int.
+- ENTSO-E Transparency Platform: the neighbours' prices and the reservoir
+  levels of version 2, and the SE4 load, wind and solar forecasts measured
+  below. Its API needs a free token, `ENTSOE_TOKEN`, in `.env` locally and as
+  a repository secret for the job. Since version 3 the forecast reads nothing
+  from the ENTSO-E API, so a failure there cannot stop the forecast.
+
+The weather runs and the SE4 load forecasts are committed under `data/raw/`
+(a few MB), so that a fresh runner fetches only the months still open;
+`data/raw/NOTICE.md` gives their licences and what was changed. Everything
+else is refetched from its monthly cache.
 A month stays open for ten days after it ends, because its last settled day,
 its last evening's weather run and its last reservoir week are all published in
 the following month.
@@ -429,7 +482,7 @@ only by the late cron in the evening, after gate closure.
 
 ```bash
 uv sync
-uv run python pipeline/01_fetch.py
+uv run python pipeline/01_fetch.py                    # ENTSO-E sources need ENTSOE_TOKEN
 uv run python pipeline/02_build_features.py          # every feature table
 uv run python pipeline/03_baselines.py
 uv run python pipeline/04_train_gbm.py                # version 1
@@ -444,3 +497,13 @@ uv run python pipeline/08_build_site.py
 uv run python pipeline/replay_month_ends.py
 uv run pytest
 ```
+
+`pipeline/replay_month_ends.py` and the version 2 tables read the ENTSO-E
+caches, so they need the token and a fetch first.
+
+## Licence
+
+The code is under the MIT licence (`LICENSE`). The forecasts, scorecards and
+backtest results this project produces are under CC BY 4.0; the prices in them
+come from the sources above. The data under `data/raw/` keeps its own licence,
+given in `data/raw/NOTICE.md`.

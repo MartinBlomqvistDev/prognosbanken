@@ -36,7 +36,8 @@ of live fetches that log gives the rule. Until then the columns are stamped
 as public at 18:00 on day D, after gate closure, and are not joined into the
 feature table.
 
-Open-Meteo data is CC BY 4.0 for non-commercial use, 10 000 calls a day, no
+Open-Meteo data is CC BY 4.0, fetched through the free API, which is for
+non-commercial use, 10 000 calls a day, no
 key. The site and README carry the attribution line.
 
 Points (latitude, longitude): Malmö 55.60 13.00; Hanöbukten offshore 55.85
@@ -92,6 +93,8 @@ bootstrap interval on the difference. Training for the first fold is
 - The small raw caches (weather runs, ENTSO-E prices and reservoirs, a few
   MB) are committed, so a runner whose cache was lost refetches only the
   current month. eSett and the price mirror stay uncommitted as before.
+  Since 2026-12-07 only the weather runs and the SE4 load forecasts are
+  committed: the terms of the other ENTSO-E data do not cover republishing it.
 - Rehearsed in a fresh clone before the merge, like every workflow change.
 
 ## Reporting added with version 2, era-neutral

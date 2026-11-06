@@ -276,7 +276,9 @@ def _entsoe_get(client: httpx.Client, url: str, params: dict[str, str]) -> bytes
     time_module.sleep(ENTSOE_PAUSE_SECONDS)
     if response.status_code == 400 and b"No matching data" in response.content:
         return response.content
-    response.raise_for_status()
+    if response.is_error:
+        # The request URL carries the token, so the error names the bare URL.
+        raise RuntimeError(f"ENTSO-E answered {response.status_code} for {url}")
     return response.content
 
 
