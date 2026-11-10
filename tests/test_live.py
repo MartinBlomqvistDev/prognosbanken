@@ -122,6 +122,19 @@ def test_reading_judges_the_first_thirty_days_by_the_interval():
     assert live.reading(mixed, v4)["verdict"] == "not shown"
 
 
+def test_forecast_missing_waits_for_the_gate(sandbox):
+    sources = load_sources()
+    day = date(2026, 11, 10)
+    gate = live.gate_closure_utc(day, sources)
+    after_midnight = datetime(2026, 11, 9, 23, 9, tzinfo=UTC)
+    assert not live.forecast_missing(after_midnight, sources)
+    assert not live.forecast_missing(gate - timedelta(minutes=1), sources)
+    assert live.forecast_missing(gate, sources)
+    live.FORECASTS_DIR.mkdir()
+    live.forecast_path(day).write_text("{}")
+    assert not live.forecast_missing(gate + timedelta(hours=8), sources)
+
+
 def test_score_one_rejects_tampered_rows():
     doc = {
         "issue_day": "2026-01-01",

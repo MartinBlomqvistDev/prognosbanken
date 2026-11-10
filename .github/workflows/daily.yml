@@ -146,4 +146,7 @@ jobs:
       # A day without a forecast can never be made up, so it must not pass quietly.
       - name: Check that today's forecast exists
         if: steps.which.outputs.job == 'score'
-        run: test -f "forecasts/$(TZ=Europe/Stockholm date +%F).json"
+        run: >
+          uv run python -c "import sys; from datetime import UTC, datetime;
+          from prognos.config import load_sources; from prognos.live import forecast_missing;
+          sys.exit(forecast_missing(datetime.now(UTC), load_sources()))"

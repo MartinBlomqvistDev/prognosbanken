@@ -38,5 +38,11 @@ def test_a_broken_page_cannot_stop_the_forecast_being_committed():
     assert "08_build_site" not in steps["Issue today's forecast"]["run"]
 
 
+def test_a_missing_forecast_counts_only_after_the_gate():
+    # GitHub's own cron ran at 00:09 local on 2026-11-10 and failed on a day
+    # whose forecast was not due until the morning.
+    assert "forecast_missing" in _named()["Check that today's forecast exists"]["run"]
+
+
 def test_a_lost_push_race_rebases_over_the_files_the_fetch_left_modified():
     assert "--autostash" in _named()["Commit the record"]["run"]

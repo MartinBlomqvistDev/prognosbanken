@@ -98,6 +98,17 @@ def forecast_path(day: date) -> Path:
     return FORECASTS_DIR / f"{day:%Y-%m-%d}.json"
 
 
+def forecast_missing(now_utc: datetime, sources: Sources) -> bool:
+    """True when today's gate has passed and no forecast was issued for today.
+
+    Today is the local calendar day, so a run after local midnight looks at a
+    day whose auction is still open and finds nothing missing.
+    """
+    today = now_utc.astimezone(sources.tz).date()
+    passed = now_utc.astimezone(UTC) >= gate_closure_utc(today, sources)
+    return passed and not forecast_path(today).exists()
+
+
 def scorecard_path(day: date) -> Path:
     return SCORECARD_DIR / f"{day:%Y-%m-%d}.json"
 
