@@ -1,0 +1,221 @@
+{
+ "issue_day": "2026-11-13",
+ "issued_utc": "2026-11-13T07:21:36+00:00",
+ "target_day": "2026-11-14",
+ "area": "SE4",
+ "unit": "EUR/MWh",
+ "model": "lgbm_l1_conformal_v4",
+ "feature_groups": [
+  "calendar",
+  "price_lags",
+  "settlement_lags",
+  "day_shape",
+  "ifs_run_12utc_d-1",
+  "full_history"
+ ],
+ "weather_run_utc": "2026-11-12T12:00+00:00",
+ "train_days": 1465,
+ "calibration_days": 90,
+ "point_model_days": 1465,
+ "interval_offsets": [
+  -41.197,
+  87.794
+ ],
+ "drivers": [
+  {
+   "feature": "base",
+   "mean_contribution": 71.167
+  },
+  {
+   "feature": "price_lag1d",
+   "mean_contribution": 35.968
+  },
+  {
+   "feature": "price_mean_samehour",
+   "mean_contribution": 18.544
+  },
+  {
+   "feature": "weekday",
+   "mean_contribution": -11.812
+  },
+  {
+   "feature": "is_weekend_or_holiday",
+   "mean_contribution": -8.405
+  },
+  {
+   "feature": "ws100_malmo",
+   "mean_contribution": -7.381
+  }
+ ],
+ "rows_sha256": "5b5d0bdac8ae33c48c24817307d5f19fd81a05353ae9d5d4783f3d9fab7b0df2",
+ "rows": [
+  {
+   "target_utc": "2026-11-13T23:00:00+00:00",
+   "pred": 102.366,
+   "q10": 61.169,
+   "q90": 190.16,
+   "persistence": 144.88
+  },
+  {
+   "target_utc": "2026-11-14T00:00:00+00:00",
+   "pred": 98.604,
+   "q10": 57.408,
+   "q90": 186.398,
+   "persistence": 145.085
+  },
+  {
+   "target_utc": "2026-11-14T01:00:00+00:00",
+   "pred": 94.815,
+   "q10": 53.618,
+   "q90": 182.608,
+   "persistence": 135.847
+  },
+  {
+   "target_utc": "2026-11-14T02:00:00+00:00",
+   "pred": 103.989,
+   "q10": 62.793,
+   "q90": 191.783,
+   "persistence": 134.808
+  },
+  {
+   "target_utc": "2026-11-14T03:00:00+00:00",
+   "pred": 98.509,
+   "q10": 57.313,
+   "q90": 186.303,
+   "persistence": 134.793
+  },
+  {
+   "target_utc": "2026-11-14T04:00:00+00:00",
+   "pred": 98.262,
+   "q10": 57.065,
+   "q90": 186.055,
+   "persistence": 139.36
+  },
+  {
+   "target_utc": "2026-11-14T05:00:00+00:00",
+   "pred": 96.101,
+   "q10": 54.904,
+   "q90": 183.894,
+   "persistence": 168.118
+  },
+  {
+   "target_utc": "2026-11-14T06:00:00+00:00",
+   "pred": 95.025,
+   "q10": 53.828,
+   "q90": 182.818,
+   "persistence": 193.173
+  },
+  {
+   "target_utc": "2026-11-14T07:00:00+00:00",
+   "pred": 103.159,
+   "q10": 61.962,
+   "q90": 190.953,
+   "persistence": 191.92
+  },
+  {
+   "target_utc": "2026-11-14T08:00:00+00:00",
+   "pred": 92.324,
+   "q10": 51.128,
+   "q90": 180.118,
+   "persistence": 141.465
+  },
+  {
+   "target_utc": "2026-11-14T09:00:00+00:00",
+   "pred": 90.977,
+   "q10": 49.78,
+   "q90": 178.77,
+   "persistence": 107.24
+  },
+  {
+   "target_utc": "2026-11-14T10:00:00+00:00",
+   "pred": 79.646,
+   "q10": 38.449,
+   "q90": 167.439,
+   "persistence": 89.123
+  },
+  {
+   "target_utc": "2026-11-14T11:00:00+00:00",
+   "pred": 75.987,
+   "q10": 34.79,
+   "q90": 163.78,
+   "persistence": 85.735
+  },
+  {
+   "target_utc": "2026-11-14T12:00:00+00:00",
+   "pred": 74.256,
+   "q10": 33.06,
+   "q90": 162.05,
+   "persistence": 91.565
+  },
+  {
+   "target_utc": "2026-11-14T13:00:00+00:00",
+   "pred": 82.617,
+   "q10": 41.42,
+   "q90": 170.41,
+   "persistence": 114.645
+  },
+  {
+   "target_utc": "2026-11-14T14:00:00+00:00",
+   "pred": 105.843,
+   "q10": 64.646,
+   "q90": 193.636,
+   "persistence": 156.785
+  },
+  {
+   "target_utc": "2026-11-14T15:00:00+00:00",
+   "pred": 111.568,
+   "q10": 70.371,
+   "q90": 199.361,
+   "persistence": 186.81
+  },
+  {
+   "target_utc": "2026-11-14T16:00:00+00:00",
+   "pred": 119.567,
+   "q10": 78.37,
+   "q90": 207.36,
+   "persistence": 202.218
+  },
+  {
+   "target_utc": "2026-11-14T17:00:00+00:00",
+   "pred": 121.235,
+   "q10": 80.039,
+   "q90": 209.029,
+   "persistence": 164.75
+  },
+  {
+   "target_utc": "2026-11-14T18:00:00+00:00",
+   "pred": 109.254,
+   "q10": 68.057,
+   "q90": 197.047,
+   "persistence": 166.015
+  },
+  {
+   "target_utc": "2026-11-14T19:00:00+00:00",
+   "pred": 106.212,
+   "q10": 65.015,
+   "q90": 194.005,
+   "persistence": 154.197
+  },
+  {
+   "target_utc": "2026-11-14T20:00:00+00:00",
+   "pred": 86.907,
+   "q10": 45.71,
+   "q90": 174.7,
+   "persistence": 139.26
+  },
+  {
+   "target_utc": "2026-11-14T21:00:00+00:00",
+   "pred": 87.291,
+   "q10": 46.094,
+   "q90": 175.084,
+   "persistence": 174.452
+  },
+  {
+   "target_utc": "2026-11-14T22:00:00+00:00",
+   "pred": 81.527,
+   "q10": 40.331,
+   "q90": 169.321,
+   "persistence": 163.718
+  }
+ ]
+}
