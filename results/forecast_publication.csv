@@ -18,6 +18,7 @@ entsoe_generation_forecast,solar,2026-11-15,2026-11-14T18:51:26+00:00,2026-11-14
 entsoe_generation_forecast,solar,2026-11-16,2026-11-15T19:28:06+00:00,2026-11-15T11:00:00+00:00,False
 entsoe_generation_forecast,solar,2026-11-17,2026-11-16T23:02:13+00:00,2026-11-16T11:00:00+00:00,False
 entsoe_generation_forecast,solar,2026-11-18,2026-11-17T21:54:26+00:00,2026-11-17T11:00:00+00:00,False
+entsoe_generation_forecast,solar,2026-11-19,2026-11-18T21:36:27+00:00,2026-11-18T11:00:00+00:00,False
 entsoe_generation_forecast,wind_onshore,2026-10-31,2026-10-30T18:52:39+00:00,2026-10-30T11:00:00+00:00,False
 entsoe_generation_forecast,wind_onshore,2026-11-01,2026-10-31T17:56:58+00:00,2026-10-31T11:00:00+00:00,False
 entsoe_generation_forecast,wind_onshore,2026-11-02,2026-11-01T18:35:18+00:00,2026-11-01T11:00:00+00:00,False
@@ -37,6 +38,7 @@ entsoe_generation_forecast,wind_onshore,2026-11-15,2026-11-14T18:51:26+00:00,202
 entsoe_generation_forecast,wind_onshore,2026-11-16,2026-11-15T19:28:06+00:00,2026-11-15T11:00:00+00:00,False
 entsoe_generation_forecast,wind_onshore,2026-11-17,2026-11-16T23:02:13+00:00,2026-11-16T11:00:00+00:00,False
 entsoe_generation_forecast,wind_onshore,2026-11-18,2026-11-17T21:54:26+00:00,2026-11-17T11:00:00+00:00,False
+entsoe_generation_forecast,wind_onshore,2026-11-19,2026-11-18T21:36:27+00:00,2026-11-18T11:00:00+00:00,False
 entsoe_load_forecast,,2026-10-31,2026-10-30T13:47:11+00:00,2026-10-30T11:00:00+00:00,False
 entsoe_load_forecast,,2026-11-01,2026-10-31T13:45:37+00:00,2026-10-31T11:00:00+00:00,False
 entsoe_load_forecast,,2026-11-02,2026-11-01T13:47:06+00:00,2026-11-01T11:00:00+00:00,False
