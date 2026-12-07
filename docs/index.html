@@ -31,7 +31,7 @@ details { margin: 8px 0; } .legend span { display: inline-block; margin-right: 1
 <h1>Prognosbanken SE4</h1>
 <p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
 issued every morning before the auction, scored against yesterday's curve when the result
-is published, on a record that is never edited. Built 2026-12-07 13:47 UTC.</p>
+is published, on a record that is never edited. Built 2026-12-07 15:00 UTC.</p>
 
 <h2>Latest forecast</h2>
 <p class="lead">Forecast for 2026-12-08, issued 2026-12-07 07:22 UTC, model
@@ -42,7 +42,7 @@ is published, on a record that is never edited. Built 2026-12-07 13:47 UTC.</p>
 <span class="muted">EUR/MWh by local hour</span></p>
 <svg viewBox="0 0 720 240" role="img" aria-label="Latest forecast, 10 to 90 band and persistence"><line class="grid" x1="44" x2="712" y1="216.0" y2="216.0"/><text class="tick" x="38" y="220.0" text-anchor="end">0</text><line class="grid" x1="44" x2="712" y1="112.0" y2="112.0"/><text class="tick" x="38" y="116.0" text-anchor="end">197</text><line class="grid" x1="44" x2="712" y1="8.0" y2="8.0"/><text class="tick" x="38" y="12.0" text-anchor="end">393</text><polygon points="44.0,88.6 73.0,88.9 102.1,93.2 131.1,92.5 160.2,81.0 189.2,76.7 218.3,65.7 247.3,48.8 276.3,40.5 305.4,37.8 334.4,38.1 363.5,35.4 392.5,38.5 421.6,37.3 450.6,35.9 479.7,34.6 508.7,26.6 537.7,17.9 566.8,19.4 595.8,27.9 624.9,37.2 653.9,49.6 683.0,56.6 712.0,61.3 712.0,132.7 683.0,128.1 653.9,121.0 624.9,108.7 595.8,99.3 566.8,90.9 537.7,89.4 508.7,98.0 479.7,106.1 450.6,107.3 421.6,108.8 392.5,110.0 363.5,106.9 334.4,109.5 305.4,109.2 276.3,111.9 247.3,120.3 218.3,137.2 189.2,148.2 160.2,152.5 131.1,164.0 102.1,164.7 73.0,160.4 44.0,160.1" class="band"/><polyline points="44.0,82.3 73.0,86.0 102.1,88.3 131.1,89.3 160.2,90.9 189.2,85.2 218.3,80.5 247.3,67.6 276.3,57.2 305.4,52.6 334.4,50.6 363.5,54.0 392.5,56.8 421.6,58.3 450.6,58.8 479.7,56.0 508.7,56.9 537.7,59.5 566.8,65.6 595.8,87.1 624.9,98.9 653.9,108.9 683.0,116.0 712.0,139.5" class="persistence"/><polyline points="44.0,139.6 73.0,139.9 102.1,144.2 131.1,143.5 160.2,132.0 189.2,127.7 218.3,116.7 247.3,99.8 276.3,91.4 305.4,88.8 334.4,89.1 363.5,86.4 392.5,89.5 421.6,88.3 450.6,86.9 479.7,85.6 508.7,77.6 537.7,68.9 566.8,70.4 595.8,78.8 624.9,88.2 653.9,100.6 683.0,107.6 712.0,112.3" class="model"/><text class="tick" x="44.0" y="234" text-anchor="middle">00</text><text class="tick" x="131.1" y="234" text-anchor="middle">03</text><text class="tick" x="218.3" y="234" text-anchor="middle">06</text><text class="tick" x="305.4" y="234" text-anchor="middle">09</text><text class="tick" x="392.5" y="234" text-anchor="middle">12</text><text class="tick" x="479.7" y="234" text-anchor="middle">15</text><text class="tick" x="566.8" y="234" text-anchor="middle">18</text><text class="tick" x="653.9" y="234" text-anchor="middle">21</text></svg>
 <p>What moved it, mean EUR/MWh over the day from a base of 74:</p><ul class="drivers"><li><code>price_lag1d</code> +73.9</li><li><code>price_mean_samehour</code> +31.3</li><li><code>d_mean</code> +13.1</li><li><code>d_min</code> +11.5</li><li><code>price_lag6d</code> +6.1</li></ul>
-<p class="muted">Weather: ECMWF IFS run of 2026-12-06 12:00 UTC.</p>
+<p class="muted">Weather: ECMWF IFS run of 2026-12-06 12:00 UTC, <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>.</p>
 <p class="muted">sha256 of the rows: <code>9b108ca1c5cad37e…</code>; the commit that
 added <code>forecasts/2026-12-07.json</code> is the timestamp.</p>
 
@@ -139,12 +139,23 @@ before issue, the newest run that is certain to be public before the job starts 
 archive holds for every day of the backtest, so the live forecast and the backtest see the
 same lead time.</li>
 <li>Anything edited after the fact. Forecast files are committed before the auction clears and
-carry a hash of their rows; scorecard files are written once. The git history is the audit trail.
+carry a hash of their rows; scorecard files are written once. The one exception: on 2026-10-29
+the scorecard of 2026-10-28 was changed by hand from scored to late, when that status was
+introduced, and its scores stayed as they were. The git history is the audit trail.
 A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
 late and counts for nothing.</li>
 </ul>
-<p class="muted">Sources: eSett open data, elprisetjustnu.se, Svenska kraftnät, ENTSO-E
-Transparency Platform. Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>
-(CC BY 4.0). Code and every forecast ever issued: the repository this page is served from.</p>
+<p class="muted">Sources: settled production and consumption from eSett open data (CC0).
+Day-ahead prices from <a href="https://www.elprisetjustnu.se">Elpriset just nu.se</a>, as
+published on the ENTSO-E Transparency Platform.
+<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0). This service is
+based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF).
+Source www.ecmwf.int. This ECMWF data is published under a
+<a href="https://creativecommons.org/licenses/by/4.0/">Creative Commons Attribution 4.0
+International (CC BY 4.0)</a>.
+ECMWF does not accept any liability whatsoever for any error or omission in the data, their
+availability, or for any loss or damage arising from their use. Changes: six points and eight
+variables of each day's 12 UTC run, turned into model features. Code and every forecast ever
+issued: the repository this page is served from.</p>
 </body>
 </html>
