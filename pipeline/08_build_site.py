@@ -36,6 +36,100 @@ def days(count: int) -> str:
     return f"{count} day" + ("" if count == 1 else "s")
 
 
+VERSION_OF = {name: number for number, name in MODEL_NAMES.items()}
+PLACES = {
+    "malmo": "Malmö",
+    "hanobukten": "Hanöbukten",
+    "kriegers_flak": "Kriegers flak",
+    "karlshamn": "Karlshamn",
+    "kalmar": "Kalmar",
+    "ljungby": "Ljungby",
+}
+WEATHER = {
+    "t2m": "temperature",
+    "ws100": "wind at 100 m",
+    "ws10": "wind at 10 m",
+    "wd100": "wind direction",
+    "cloud": "cloud cover",
+    "precip": "precipitation",
+    "rad": "sunshine",
+    "snow": "snowfall",
+}
+FEATURES = {
+    "price_lag1d": "today's price at this hour",
+    "price_mean_samehour": "this hour's average over five recent days",
+    "d_mean": "today's average price",
+    "d_min": "today's lowest price",
+    "d_max": "today's highest price",
+    "d_std": "how much today's price varies",
+    "d_rel": "this hour against today's average",
+    "d_rank": "this hour's rank within today",
+    "lag1_minus_lag7": "this hour's change over the week",
+    "weekday": "day of the week",
+    "month": "month",
+    "hour_local": "hour of the day",
+    "is_holiday": "public holiday",
+    "is_weekend_or_holiday": "weekend or holiday",
+    "price_se3_lag1d": "today's SE3 price at this hour",
+    "price_dk2_lag1d": "today's DK2 price at this hour",
+    "price_de_lu_lag1d": "today's German price at this hour",
+}
+
+
+def feature_label(name: str) -> str:
+    """A model input in words a reader without the code can follow."""
+    if name in FEATURES:
+        return FEATURES[name]
+    for prefix, word in (
+        ("price", "price"),
+        ("wind", "wind power"),
+        ("consumption", "consumption"),
+    ):
+        if name.startswith(f"{prefix}_lag") and name.endswith("d"):
+            lag = name.removeprefix(f"{prefix}_lag").removesuffix("d")
+            return f"{word} {lag} days ago at this hour"
+    head, _, rest = name.partition("_")
+    if head in WEATHER:
+        if rest == "mean_day":
+            return f"tomorrow's average {WEATHER[head]}"
+        if rest == "mean":
+            return f"{WEATHER[head]}, average of six places"
+        if rest == "max":
+            return f"{WEATHER[head]}, highest of six places"
+        if rest in PLACES:
+            return f"{WEATHER[head]} at {PLACES[rest]}"
+    return name.replace("_", " ")
+
+
+LABELS = {
+    "model": "version",
+    "first_issue_day": "first day",
+    "last_issue_day": "last day",
+    "days_scored": "days scored",
+    "issue_day": "issued",
+    "mae_model": "average error",
+    "mae_persistence": "previous day's prices",
+    "skill_vs_persistence": "skill",
+    "skill_ci_low": "skill, 95 % low",
+    "skill_ci_high": "skill, 95 % high",
+    "coverage_10_90": "range held",
+    "bias_model": "mean error",
+    "truth_mean": "actual average price",
+    "segment": "segment",
+    "days": "days",
+    "period": "period",
+    "mae_v3": "average error v3",
+    "mae_v4": "average error v4",
+    "gain_percent": "improvement %",
+    "gain_ci_low": "95 % low",
+    "gain_ci_high": "95 % high",
+    "bias_v3": "mean error v3",
+    "bias_v4": "mean error v4",
+    "coverage_v3": "range held v3",
+    "coverage_v4": "range held v4",
+}
+
+
 def latest_forecast() -> dict | None:
     files = sorted(FORECASTS_DIR.glob("*.json"))
     if not files:
@@ -106,13 +200,13 @@ def forecast_status(document: dict, now_utc: datetime, scorecard: pd.DataFrame) 
         else scorecard
     )
     if card.empty:
-        return "The auction has closed and the result is not scored yet."
+        return "The auction has closed, and the forecast is scored this afternoon."
     row = card.iloc[0]
     if row["status"] == "late":
-        return "It was issued after gate closure and counts for nothing."
+        return "It was issued after the auction closed and counts for nothing."
     return (
-        f"Scored: MAE {row['mae_model']:.1f} against {row['mae_persistence']:.1f} "
-        "for yesterday's curve."
+        f"Scored: an average error of {row['mae_model']:.1f} EUR/MWh, against "
+        f"{row['mae_persistence']:.1f} for the previous day's prices."
     )
 
 
@@ -130,7 +224,7 @@ def weather_line(document: dict) -> str:
         else " The rule's run was missing from the archive, so this one is older."
     )
     return (
-        f'<p class="muted">Weather: ECMWF IFS run of {run[:16].replace("T", " ")} UTC, '
+        f'<p class="muted">Weather: the ECMWF IFS run of {run[:16].replace("T", " ")} UTC. '
         '<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>.'
         f"{note}</p>"
     )
@@ -146,7 +240,7 @@ def forecast_section(
     status = forecast_status(document, now_utc, scorecard)
     drivers = document.get("drivers", [])
     driver_items = "".join(
-        f"<li><code>{html.escape(d['feature'])}</code> {d['mean_contribution']:+.1f}</li>"
+        f"<li>{html.escape(feature_label(d['feature']))}: {d['mean_contribution']:+.1f}</li>"
         for d in drivers
         if d["feature"] != "base"
     )
@@ -156,30 +250,31 @@ def forecast_section(
     driver_html = ""
     if driver_items:
         driver_html = (
-            f"<p>What moved it, mean EUR/MWh over the day from a base of {base:.0f}:</p>"
+            f"<p>What moved the forecast, in EUR/MWh over the day, from a starting "
+            f"point of {base:.0f}:</p>"
             f'<ul class="drivers">{driver_items}</ul>'
         )
     mean_pred = pd.DataFrame(document["rows"])["pred"].mean()
-    return f"""<p class="lead">Forecast for {target}, issued {issued} UTC, model
-<code>{html.escape(document["model"])}</code>. Mean {mean_pred:.0f} EUR/MWh over the day. {status}</p>
+    version = VERSION_OF.get(document.get("model"), 1)
+    return f"""<p class="lead">Forecast for {target}, issued {issued} UTC by version {version}.
+It expects an average of {mean_pred:.0f} EUR/MWh over the day. {status}</p>
 <p class="legend"><span><i style="border-color: var(--model)"></i>forecast</span>
-<span><i style="border-color: var(--band); border-top-width: 8px"></i>10 to 90</span>
-<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>yesterday's curve</span>
-<span class="muted">EUR/MWh by local hour</span></p>
+<span><i style="border-color: var(--band); border-top-width: 8px"></i>10 to 90 % range</span>
+<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>previous day's prices</span></p>
 {svg_forecast(document)}
 {driver_html}
 {weather_line(document)}
-<p class="muted">sha256 of the rows: <code>{document["rows_sha256"][:16]}…</code>; the commit that
-added <code>forecasts/{document["issue_day"]}.json</code> is the timestamp.</p>"""
+<p class="muted">Fingerprint of the forecast (sha256 of its rows):
+<code>{document["rows_sha256"][:16]}…</code>. The commit that added
+<code>forecasts/{document["issue_day"]}.json</code> is its timestamp.</p>"""
 
 
 VERDICTS = {
-    "better": "The interval is above zero, so by the rule written in advance the model is "
-    "better than persistence.",
-    "not shown": "The interval includes zero, so by the rule written in advance the model is "
-    "not shown to be better than persistence.",
-    "worse": "The whole interval is below zero: persistence did better, and by the rule "
-    "written in advance the model is not better than it.",
+    "better": "The whole interval is above zero, so by that rule the model beats the previous "
+    "day's prices.",
+    "not shown": "The interval includes zero, so by that rule the model is not shown to be "
+    "better than the previous day's prices.",
+    "worse": "The whole interval is below zero, so the previous day's prices did better.",
 }
 
 
@@ -187,12 +282,12 @@ def live_headline(live: dict, era: dict | None, version: int, test: dict) -> str
     """The live version's own days and the test written in advance.
 
     Totals pooled across versions never appear here; each version has its row
-    in the table of eras.
+    in the table of versions.
     """
     record = (
-        f" Across the whole record: {days(live['days_missed'])} without a forecast, and "
-        f"{days(live['days_late'])} with a late forecast, issued after gate closure and "
-        "excluded."
+        f" Across the whole record, {days(live['days_missed'])} had no forecast and "
+        f"{days(live['days_late'])} had one issued after the auction closed, which counts "
+        "for nothing."
     )
     if era is None:
         return (
@@ -201,28 +296,29 @@ def live_headline(live: dict, era: dict | None, version: int, test: dict) -> str
         )
     bias = ""
     if "bias_model" in era:
+        direction = "low" if era["bias_model"] < 0 else "high"
         bias = (
-            f" Mean error {era['bias_model']:+.1f} EUR/MWh against "
-            f"{era['bias_persistence']:+.1f} for yesterday's curve; negative is too low."
+            f" On average it is {abs(era['bias_model']):.1f} EUR/MWh too {direction}."
         )
     text = (
-        f"Version {version} since {era['first_issue_day']}: {days(era['days_scored'])} "
-        f"scored. Model MAE {era['mae_model']:.1f} against persistence "
-        f"{era['mae_persistence']:.1f} EUR/MWh, skill {era['skill_vs_persistence']:.2f}."
-        f"{bias} It beat yesterday's curve on {era['days_model_beat_persistence']} of "
-        f"{days(era['days_scored'])}."
+        f"Version {version} has run since {era['first_issue_day']}, with "
+        f"{days(era['days_scored'])} scored. Its average error is {era['mae_model']:.1f} "
+        f"EUR/MWh, against {era['mae_persistence']:.1f} for the previous day's prices: "
+        f"a skill of {era['skill_vs_persistence']:.2f}, the share by which the error is "
+        f"smaller.{bias} It beat the previous day's prices on "
+        f"{era['days_model_beat_persistence']} of {days(era['days_scored'])}."
     )
     if test["verdict"] == "pending":
         verdict = (
-            f" The test set in advance needs {READING_DAYS} scored days of version "
-            f"{version}, and {test['days_scored']} are in."
+            f" The test written in advance is read after {READING_DAYS} scored days of "
+            f"version {version}, and {test['days_scored']} are in."
         )
     else:
         verdict = (
-            f" Its first {READING_DAYS} scored days ran from {test['first_issue_day']} to "
-            f"{test['last_issue_day']}. Over them skill was {test['skill']:.3f}, with a "
-            f"95&nbsp;% interval of {test['skill_ci_low']:.3f} to "
-            f"{test['skill_ci_high']:.3f}. "
+            f" The test written in advance covers its first {READING_DAYS} scored days, "
+            f"{test['first_issue_day']} to {test['last_issue_day']}. Over them the skill "
+            f"was {test['skill']:.3f}, with a 95&nbsp;% interval of "
+            f"{test['skill_ci_low']:.3f} to {test['skill_ci_high']:.3f}. "
             f"{VERDICTS[test['verdict']]}"
         )
     return text + verdict + record
@@ -234,20 +330,22 @@ def tails_paragraph(live: dict) -> str:
     neg = ""
     if live.get("neg_hours_truth"):
         neg = (
-            f" Of {live['neg_hours_truth']} hours that cleared below zero, the model called "
-            f"{live['neg_recall_model']:.0%} and persistence {live['neg_recall_persistence']:.0%}."
+            f" Of {live['neg_hours_truth']} hours with a price below zero, the forecast called "
+            f"{live['neg_recall_model']:.0%} and the previous day's prices "
+            f"{live['neg_recall_persistence']:.0%}."
         )
     return (
-        f"<p>What MAE hides, over {days(live['days_with_tail_metrics'])}: the model put the day's peak "
-        f"within an hour of the true peak on {live['peak_hit_rate_model']:.0%} of days against "
-        f"persistence's {live['peak_hit_rate_persistence']:.0%}, and the trough on "
-        f"{live['trough_hit_rate_model']:.0%} against {live['trough_hit_rate_persistence']:.0%}.{neg} "
-        f"A toy battery (1 MW, 1 MWh, one cycle a day) scheduled on the forecast earned "
-        f"{live['battery_eur_model']:.0f} EUR. Perfect foresight would have earned "
-        f"{live['battery_eur_perfect']:.0f}, so the forecast captured "
-        f"{live['battery_share_of_perfect_model']:.0%} of it. Scheduled on yesterday's curve it "
-        f"earned {live['battery_eur_persistence']:.0f} "
-        f"({live['battery_share_of_perfect_persistence']:.0%}).</p>"
+        f"<p>What the average error hides, over {days(live['days_with_tail_metrics'])}: the "
+        f"forecast placed the day's most expensive hour within an hour of the right one on "
+        f"{live['peak_hit_rate_model']:.0%} of days, against "
+        f"{live['peak_hit_rate_persistence']:.0%} for the previous day's prices. For the "
+        f"cheapest hour the figures are {live['trough_hit_rate_model']:.0%} and "
+        f"{live['trough_hit_rate_persistence']:.0%}.{neg} A small battery (1 MW, 1 MWh, "
+        f"charged and discharged once a day) scheduled on the forecast earned "
+        f"{live['battery_eur_model']:.0f} EUR. Knowing the real prices in advance it would "
+        f"have earned {live['battery_eur_perfect']:.0f}, so the forecast captured "
+        f"{live['battery_share_of_perfect_model']:.0%} of that. Scheduled on the previous "
+        f"day's prices it captured {live['battery_share_of_perfect_persistence']:.0%}.</p>"
     )
 
 
@@ -290,7 +388,7 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
     )
     return (
         f'<svg viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Daily MAE, model against persistence">'
+        'aria-label="Average error per day, forecast against the previous day\'s prices">'
         f"{ticks}"
         f'<polyline points="{path("mae_persistence")}" class="persistence"/>'
         f'<polyline points="{path("mae_model")}" class="model"/>'
@@ -299,13 +397,13 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         f'<text class="tick" x="{width / 2:.1f}" y="{height - 4}" text-anchor="middle">'
         "Day the forecast was issued</text>"
         f'<text class="tick" x="14" y="{height / 2:.1f}" text-anchor="middle" '
-        f'transform="rotate(-90 14 {height / 2:.1f})">MAE, EUR/MWh</text>'
+        f'transform="rotate(-90 14 {height / 2:.1f})">Average error, EUR/MWh</text>'
         "</svg>"
     )
 
 
 def table(frame: pd.DataFrame, columns: list[str]) -> str:
-    head = "".join(f"<th>{html.escape(c)}</th>" for c in columns)
+    head = "".join(f"<th>{html.escape(LABELS.get(c, c))}</th>" for c in columns)
     body = "".join(
         "<tr>"
         + "".join(f"<td>{html.escape(str(r[c]))}</td>" for c in columns)
@@ -359,9 +457,9 @@ def version_4_section(results: Path) -> str:
         row = rule.loc["autumn, retrained daily"]
         daily = (
             f" Retrained every morning from 2026-09-01, as the live job does, version 4"
-            f" had MAE {row['mae_v4']:.1f} against {row['mae_v3']:.1f} for version 3,"
-            f" and its interval covered {row['coverage_v4']:.0%} against"
-            f" {row['coverage_v3']:.0%}."
+            f" had an average error of {row['mae_v4']:.1f} EUR/MWh against"
+            f" {row['mae_v3']:.1f} for version 3. Its range held the actual price"
+            f" {row['coverage_v4']:.0%} of the time, against {row['coverage_v3']:.0%}."
         )
     columns = [
         "period",
@@ -377,34 +475,32 @@ def version_4_section(results: Path) -> str:
         "coverage_v4",
     ]
     return f"""
-<h2>Backtest, version 4: the newest 90 days in the point model</h2>
-<p>Version 3's inputs, features and settings, with one change. Version 3 kept its newest 90 days
-out of the point model and used them to size the interval. Version 4 sizes the interval the
-same way, then trains the point model again with the newest 90 days included. Model MAE
-{bt4["mae_model"]:.1f} against persistence {bt4["mae_persistence"]:.1f} EUR/MWh, skill
-{bt4["skill_vs_persistence"]:.3f} ({bt4["skill_ci_low"]:.3f} to {bt4["skill_ci_high"]:.3f}).
-The change was found in the test window. On its {int(cmp4["days"])} days version 4 had MAE
-{cmp4["mae_v4"]:.1f} against {cmp4["mae_v3"]:.1f} for version 3, a {cmp4["skill_v4_vs_v3"]:.1%}
-reduction with a 95&nbsp;% interval of {cmp4["skill_ci_low"]:.1%} to
-{cmp4["skill_ci_high"]:.1%}. It was better on {int(cmp4["days_v4_better"])} of the
-{int(cmp4["days"])} days and worse in {worse} of the {len(months)} months.</p>
-<p>The 10 to 90 interval
-covered {cover["v4"]:.0%}, against {cover["v3"]:.0%} for version 3 and a target of 80&nbsp;%. Its
-offsets come from the model that never saw the newest 90 days and are added to the forecast of
-one that did, so the interval rests only on that measured coverage. It still runs low: mean
-error {bt4["bias_model"]:+.1f} EUR/MWh over the test days and {low["bias_model_v4"]:+.1f} in
-{low["fold"]}.{daily}</p>
-<p>The rule from version 3 decided against version 4. On the year before the test window the gain
-is {year["gain_percent"]:.1f}&nbsp;%, with a 95&nbsp;% interval of {year["gain_ci_low"]:.1f} to
-{year["gain_ci_high"]:.1f}, which includes zero. With seeds
-{", ".join(str(s) for s in seeds["seed"])}, picked after that result, the gain on that year is
+<h2>How version 4 was tested before going live</h2>
+<p>Version 4 uses the same inputs as version 3: past prices, settled production and
+consumption, the calendar and an archived weather forecast. Version 3 left its newest 90 days
+out of training and used them to set the width of the 10 to 90 % range. Version 4 sets the
+range the same way, then trains again with those 90 days included.</p>
+<p>Over {int(cmp4["days"])} test days from July 2025 to October 2026 its average error was
+{bt4["mae_model"]:.1f} EUR/MWh, against {bt4["mae_persistence"]:.1f} for the previous day's
+prices: a skill of {bt4["skill_vs_persistence"]:.3f}, with a 95&nbsp;% interval of
+{bt4["skill_ci_low"]:.3f} to {bt4["skill_ci_high"]:.3f}. Against version 3 on the same days the
+error was {cmp4["skill_v4_vs_v3"]:.1%} smaller, with a 95&nbsp;% interval of
+{cmp4["skill_ci_low"]:.1%} to {cmp4["skill_ci_high"]:.1%}. Version 4 was better on
+{int(cmp4["days_v4_better"])} of the days and worse in {worse} of the {len(months)} months.</p>
+<p>The 10 to 90 % range held the actual price {cover["v4"]:.0%} of the time, against
+{cover["v3"]:.0%} for version 3 and a target of 80&nbsp;%. Because the range is set by a model
+that never saw the newest 90 days, that measured share is the only check on it. The forecast still runs
+low: by {abs(bt4["bias_model"]):.1f} EUR/MWh on average, and by {abs(low["bias_model_v4"]):.1f}
+in {low["fold"]}.{daily}</p>
+<p>A rule written before version 3 decided against version 4. On the year before the test
+period the improvement was {year["gain_percent"]:.1f}&nbsp;%, with a 95&nbsp;% interval of
+{year["gain_ci_low"]:.1f} to {year["gain_ci_high"]:.1f}, which includes zero. Rerun with random
+seeds {", ".join(str(s) for s in seeds["seed"])}, picked after that result, the improvement was
 {seeds["gain_percent"].min():.1f} to {seeds["gain_percent"].max():.1f}&nbsp;% and its interval
-clears zero {clear_text}, so the verdict depends on the seed. Version 4 replaces version 3
-anyway. The decision came after these results were known. Training on the
-newest days is the normal way to fit a forecast, and the hold-out's one job, sizing the interval,
-is still done on the same 90 days. The change was chosen from 14 variants by looking at
-September and October 2026, which lie inside the test window, so the test window cannot confirm
-it on its own.</p>
+stayed above zero {clear_text}. The verdict therefore depends on the seed. Version 4 replaced
+version 3 anyway, by a decision made after these results were known. The change was picked
+from 14 variants by looking at September and October 2026. Those months lie inside the test
+period, so the test period cannot confirm it on its own.</p>
 <details><summary>Version 4 against version 3 by period</summary>{table(rule.reset_index().round(3), columns)}</details>
 """
 
@@ -435,29 +531,29 @@ def render() -> str:
     bt_tails = ""
     if "peak_hit_rate_model" in backtest.columns:
         bt_tails = (
-            f" Peak hour within an hour: model {bt_all['peak_hit_rate_model']:.0%}, persistence "
-            f"{bt_all['peak_hit_rate_persistence']:.0%}. The toy battery captured "
-            f"{bt_all['battery_share_of_perfect_model']:.0%} of perfect foresight's value on the "
-            f"forecast against {bt_all['battery_share_of_perfect_persistence']:.0%} on yesterday's curve."
+            f" It placed the day's most expensive hour within an hour on "
+            f"{bt_all['peak_hit_rate_model']:.0%} of days, against "
+            f"{bt_all['peak_hit_rate_persistence']:.0%} for the previous day's prices. The "
+            f"battery captured {bt_all['battery_share_of_perfect_model']:.0%} of the most it "
+            f"could earn on the forecast, against "
+            f"{bt_all['battery_share_of_perfect_persistence']:.0%} on the previous day's prices."
         )
     eras_html = ""
     if len(live["eras"]) > 1:
-        eras_html = (
-            "<p>The record has more than one model version. Each is scored on its own days "
-            "and never averaged with the other.</p>"
-            + table(
-                pd.DataFrame(live["eras"]).round(3),
-                [
-                    "model",
-                    "first_issue_day",
-                    "last_issue_day",
-                    "days_scored",
-                    "mae_model",
-                    "mae_persistence",
-                    "skill_vs_persistence",
-                    "coverage_10_90",
-                ],
-            )
+        eras = pd.DataFrame(live["eras"]).round(3)
+        eras["model"] = [f"version {VERSION_OF.get(m, 1)}" for m in eras["model"]]
+        eras_html = "<p>Each model version is scored only on its own days.</p>" + table(
+            eras,
+            [
+                "model",
+                "first_issue_day",
+                "last_issue_day",
+                "days_scored",
+                "mae_model",
+                "mae_persistence",
+                "skill_vs_persistence",
+                "coverage_10_90",
+            ],
         )
     v3_html = ""
     compare_v3 = RESULTS / "backtest_compare_v3.csv"
@@ -468,20 +564,20 @@ def render() -> str:
         monthly3 = pd.read_csv(RESULTS / "backtest_monthly_v3.csv")
         low3 = monthly3.loc[monthly3["bias_model"].idxmin()]
         v3_html = f"""
-<h2>Backtest, version 3: weather on the full history</h2>
-<p>Version 1's inputs plus the weather run, on the whole price history since 2022, with the
-weather missing before March 2024. Reservoirs and neighbour prices were dropped by a rule
-written in advance, because neither showed a gain on a year the test window never saw.
-Model MAE {bt3_all["mae_model"]:.1f} against persistence {bt3_all["mae_persistence"]:.1f} EUR/MWh,
-skill {bt3_all["skill_vs_persistence"]:.3f} ({bt3_all["skill_ci_low"]:.3f} to
-{bt3_all["skill_ci_high"]:.3f}). Against version 2 on the same {int(cmp3["days"])} days:
-MAE {cmp3["mae_v3"]:.1f} against {cmp3["mae_v2"]:.1f}, a {cmp3["skill_v3_vs_v2"]:.0%} reduction
-with a 95&nbsp;% interval of {cmp3["skill_ci_low"]:.1%} to {cmp3["skill_ci_high"]:.1%},
-better on {int(cmp3["days_v3_better"])} of {int(cmp3["days"])} days.
-The 10 to 90 interval covered {bt3_all["coverage_10_90"]:.0%}. It still runs low: mean error
-{bt3_all["bias_model"]:+.1f} EUR/MWh over the test days and {low3["bias_model"]:+.1f} in
-{low3["fold"]}.</p>
-<details><summary>Version 3 backtest by segment</summary>{table(bt3.round(3), ["segment", "days", "mae_model", "mae_persistence", "bias_model", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+<h2>Version 3</h2>
+<p>Version 1's inputs plus the weather forecast, on the whole price history since 2022, with
+the weather missing before March 2024. Reservoir levels and neighbouring prices were dropped by
+a rule written in advance: neither improved the forecast on a year the test period never saw.
+Its average error was {bt3_all["mae_model"]:.1f} EUR/MWh, against
+{bt3_all["mae_persistence"]:.1f} for the previous day's prices: a skill of
+{bt3_all["skill_vs_persistence"]:.3f}, with a 95&nbsp;% interval of
+{bt3_all["skill_ci_low"]:.3f} to {bt3_all["skill_ci_high"]:.3f}. Against version 2 on the same
+{int(cmp3["days"])} days the error was {cmp3["skill_v3_vs_v2"]:.0%} smaller, with a 95&nbsp;%
+interval of {cmp3["skill_ci_low"]:.1%} to {cmp3["skill_ci_high"]:.1%}, and better on
+{int(cmp3["days_v3_better"])} days. The 10 to 90 % range held the actual price
+{bt3_all["coverage_10_90"]:.0%} of the time. It ran low: by {abs(bt3_all["bias_model"]):.1f}
+EUR/MWh on average, and by {abs(low3["bias_model"]):.1f} in {low3["fold"]}.</p>
+<details><summary>Version 3 by segment</summary>{table(bt3.round(3), ["segment", "days", "mae_model", "mae_persistence", "bias_model", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 """
     v4_html = version_4_section(RESULTS)
     bias_note = ""
@@ -494,9 +590,9 @@ The 10 to 90 interval covered {bt3_all["coverage_10_90"]:.0%}. It still runs low
             bt2_bias = bt2[bt2["segment"] == "all"]["bias_model"].iloc[0]
             low = monthly.loc[monthly["bias_model"].idxmin()]
             bias_note = (
-                f" The forecast runs low: mean error {bt2_bias:+.1f} EUR/MWh over the test days and "
-                f"{low['bias_model']:+.1f} in {low['fold']}, when prices stood above almost all of "
-                "its training history, which starts in March 2024."
+                f" It ran low: by {abs(bt2_bias):.1f} EUR/MWh on average over the test days, "
+                f"and by {abs(low['bias_model']):.1f} in {low['fold']}, when prices stood above "
+                "almost all of its training history, which starts in March 2024."
             )
     v2_html = ""
     compare_path = RESULTS / "backtest_compare.csv"
@@ -505,19 +601,19 @@ The 10 to 90 interval covered {bt3_all["coverage_10_90"]:.0%}. It still runs low
         bt2_all = bt2[bt2["segment"] == "all"].iloc[0]
         cmp = pd.read_csv(compare_path).iloc[0]
         v2_html = f"""
-<h2>Backtest, version 2: forecast inputs</h2>
-<p>Same rolling monthly retrain and the same test days, with the ECMWF IFS run of the
-day before issue at six points in SE4 (temperature, wind at 10 and 100 m, precipitation,
-snow, cloud, radiation), the neighbour zones' day-ahead prices for the issue day and the
-weekly Nordic reservoir levels joined as features, each with its own availability stamp.
-Model MAE {bt2_all["mae_model"]:.1f} against persistence {bt2_all["mae_persistence"]:.1f} EUR/MWh,
-skill {bt2_all["skill_vs_persistence"]:.3f} ({bt2_all["skill_ci_low"]:.3f} to
-{bt2_all["skill_ci_high"]:.3f}). Against version 1 on the same {int(cmp["days"])} days:
-MAE {cmp["mae_v2"]:.1f} against {cmp["mae_v1"]:.1f}, a {cmp["skill_v2_vs_v1"]:.0%} reduction
-with a 95&nbsp;% interval of {cmp["skill_ci_low"]:.0%} to {cmp["skill_ci_high"]:.0%},
-better on {int(cmp["days_v2_better"])} of {int(cmp["days"])} days.
-The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
-<details><summary>Version 2 backtest by segment</summary>{table(bt2.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+<h2>Version 2</h2>
+<p>The same monthly retrain and test days, with three new inputs, each stamped with the time it
+became public: the ECMWF weather forecast run at 12 UTC the day before, at six places in SE4
+(temperature, wind at 10 and 100 m, precipitation, snow, cloud and sunshine), the neighbouring
+zones' prices for the issue day, and the weekly Nordic reservoir levels. Its average error was
+{bt2_all["mae_model"]:.1f} EUR/MWh, against {bt2_all["mae_persistence"]:.1f} for the previous
+day's prices: a skill of {bt2_all["skill_vs_persistence"]:.3f}, with a 95&nbsp;% interval of
+{bt2_all["skill_ci_low"]:.3f} to {bt2_all["skill_ci_high"]:.3f}. Against version 1 on the same
+{int(cmp["days"])} days the error was {cmp["skill_v2_vs_v1"]:.0%} smaller, with a 95&nbsp;%
+interval of {cmp["skill_ci_low"]:.0%} to {cmp["skill_ci_high"]:.0%}, and better on
+{int(cmp["days_v2_better"])} days. The 10 to 90 % range held the actual price
+{bt2_all["coverage_10_90"]:.0%} of the time.{bias_note}</p>
+<details><summary>Version 2 by segment</summary>{table(bt2.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 """
 
     live_table = (
@@ -550,9 +646,7 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
         else []
     )
     missed_html = (
-        "<p>Days with no forecast issued: " + ", ".join(missed) + ".</p>"
-        if missed
-        else ""
+        "<p>Days with no forecast: " + ", ".join(missed) + ".</p>" if missed else ""
     )
     late = (
         scorecard[scorecard["status"] == "late"].sort_values("issue_day")
@@ -560,10 +654,10 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
         else pd.DataFrame()
     )
     late_html = (
-        "<p>Forecasts issued after the auction's gate closure, kept in the record and "
-        "excluded from every number above: "
+        "<p>Forecasts issued after the auction closed are kept in the record and left out "
+        "of every number above: "
         + ", ".join(
-            f"{r.issue_day} (issued {r.issued_utc[11:16]} UTC, gate {r.gate_closure_utc[11:16]} UTC)"
+            f"{r.issue_day} (issued {r.issued_utc[11:16]} UTC, closed {r.gate_closure_utc[11:16]} UTC)"
             for r in late.itertuples()
         )
         + ".</p><details><summary>Late forecasts, scored for the record only</summary>"
@@ -598,9 +692,9 @@ The 10 to 90 interval covered {bt2_all["coverage_10_90"]:.0%}.{bias_note}</p>
 <title>Prognosbanken SE4</title>
 <style>
 :root {{ --bg: #ffffff; --fg: #1b1b1b; --muted: #6b6b6b; --grid: #e4e4e4;
-  --model: #1f5fbf; --persistence: #b45309; --band: #d6e3f7; }}
+  --model: #1f5fbf; --persistence: #7a8089; --band: #d6e3f7; }}
 @media (prefers-color-scheme: dark) {{ :root {{ --bg: #121212; --fg: #e8e8e8;
-  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #f0a04b; --band: #233a5e; }} }}
+  --muted: #9a9a9a; --grid: #2c2c2c; --model: #7aa7ff; --persistence: #a3a9b2; --band: #233a5e; }} }}
 body {{ background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif;
   margin: 0 auto; max-width: 760px; padding: 24px 16px; }}
 h1 {{ font-size: 1.6rem; margin: 0 0 4px; }} h2 {{ font-size: 1.15rem; margin-top: 32px; }}
@@ -625,8 +719,11 @@ details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right
 electricity price in southern Sweden (SE4), hour by hour. When the prices are published, the
 forecast is scored against the simplest alternative: that tomorrow costs the same as today.
 Each forecast is committed before the auction. Nothing in the record has been changed
-afterwards, apart from one status change described in the repository. Built {built}.</p>
-<p>Built and run by Martin Blomqvist. <a href="https://www.linkedin.com/in/martin-blomqvist">LinkedIn</a>, <a href="https://github.com/MartinBlomqvistDev">GitHub</a>. Code and every forecast: <a href="https://github.com/MartinBlomqvistDev/prognosbanken">github.com/MartinBlomqvistDev/prognosbanken</a>.</p>
+afterwards, apart from one status change described below. Built {built}.</p>
+<p>Built and run by Martin Blomqvist:
+<a href="https://www.linkedin.com/in/martin-blomqvist">LinkedIn</a>,
+<a href="https://github.com/MartinBlomqvistDev">GitHub</a>. The code and every forecast are in
+<a href="https://github.com/MartinBlomqvistDev/prognosbanken">the repository</a>.</p>
 
 <h2>Latest forecast</h2>
 {forecast_html}
@@ -634,32 +731,34 @@ afterwards, apart from one status change described in the repository. Built {bui
 <h2>Live record</h2>
 <p class="lead">{headline}</p>
 {tails_html}
-<p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
-<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
-<span class="muted">version {SOURCES.model_version}, daily mean absolute error</span></p>
+<p class="legend"><span><i style="border-color: var(--model)"></i>forecast</span>
+<span><i style="border-color: var(--persistence); border-top-style: dashed"></i>previous day's prices</span>
+<span class="muted">average error per day, version {SOURCES.model_version}</span></p>
 {svg_lines(scored_live)}
 {missed_html}
 {late_html}
 {eras_html}
 <details><summary>Every scored day</summary>{live_table}</details>
-
-<h2>Backtest, before any live day</h2>
-<p>Rolling monthly retrain, issue days 2025-07-01 to 2026-10-29, {int(bt_all["days"])} days.
-Model MAE {bt_all["mae_model"]:.1f} against persistence {bt_all["mae_persistence"]:.1f} EUR/MWh,
-skill {bt_all["skill_vs_persistence"]:.3f} with a 95&nbsp;% interval of
-{bt_all["skill_ci_low"]:.3f} to {bt_all["skill_ci_high"]:.3f} on the paired daily difference.
-The 10 to 90 interval covered {bt_all["coverage_10_90"]:.0%} of outcomes against a target of 80&nbsp;%.{bt_tails}</p>
-<details><summary>Backtest by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
+{v4_html}
+<details><summary>Earlier versions</summary>
+<h2>Version 1</h2>
+<p>Version 1 used past prices, settled production and consumption, and the calendar. It was
+retrained at the start of every month. Over {int(bt_all["days"])} test days its average error was
+{bt_all["mae_model"]:.1f} EUR/MWh, against {bt_all["mae_persistence"]:.1f} for the previous day's
+prices: a skill of {bt_all["skill_vs_persistence"]:.3f}, with a 95&nbsp;% interval of
+{bt_all["skill_ci_low"]:.3f} to {bt_all["skill_ci_high"]:.3f}. The 10 to 90 % range held the
+actual price {bt_all["coverage_10_90"]:.0%} of the time, against a target of 80&nbsp;%.{bt_tails}</p>
+<details><summary>Version 1 by segment</summary>{table(backtest.round(3), ["segment", "days", "mae_model", "mae_persistence", "skill_vs_persistence", "skill_ci_low", "skill_ci_high", "coverage_10_90"])}</details>
 {v2_html}
 {v3_html}
-{v4_html}
+</details>
 <h2>What this page does not show</h2>
 <ul>
 <li>Anything beyond the weather. Version 1 uses past prices, past settled production and
 consumption, and the calendar. Versions 3 and 4 add a weather forecast run and nothing
 else: no neighbour prices, reservoir levels, transfer capacities, outages or fuel prices.</li>
-<li>Whether the forecast would make money. Mean absolute error on the hourly price is not a
-trading result.</li>
+<li>Whether the forecast would make money. An average error says nothing about trading
+profit. The battery above is a simplified example.</li>
 <li>A weather forecast fresher than the model had. The live model uses the 12 UTC run of the day
 before issue, the newest run that is certain to be public before the job starts and that the
 archive holds for every day of the backtest, so the live forecast and the backtest see the
@@ -668,8 +767,8 @@ same lead time.</li>
 carry a hash of their rows; scorecard files are written once. The one exception: on 2026-10-29
 the scorecard of 2026-10-28 was changed by hand from scored to late, when that status was
 introduced, and its scores stayed as they were. The git history is the audit trail.
-A forecast that a late runner issued after gate closure (12:00 CET) stays in the record with status
-late and counts for nothing.</li>
+A forecast issued after the auction closed (12:00 CET) stays in the record as late and counts
+for nothing.</li>
 </ul>
 <p class="muted">Sources: settled production and consumption from eSett open data (CC0).
 Day-ahead prices from <a href="https://www.elprisetjustnu.se">Elpriset just nu.se</a>, as

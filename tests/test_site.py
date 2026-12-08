@@ -35,7 +35,7 @@ def test_status_before_the_gate_says_the_auction_is_open(site):
 def test_status_after_the_gate_never_says_the_auction_is_open(site):
     text = site.forecast_status(DOCUMENT, AFTER_GATE, pd.DataFrame())
     assert "not closed" not in text
-    assert "not scored yet" in text
+    assert "scored this afternoon" in text
 
 
 def test_status_reports_the_score_once_it_exists(site):
@@ -50,7 +50,10 @@ def test_status_reports_the_score_once_it_exists(site):
         ]
     )
     text = site.forecast_status(DOCUMENT, AFTER_GATE, card)
-    assert text == "Scored: MAE 100.5 against 24.4 for yesterday's curve."
+    assert text == (
+        "Scored: an average error of 100.5 EUR/MWh, against 24.4 for the previous "
+        "day's prices."
+    )
 
 
 def test_status_of_a_late_forecast(site):
@@ -117,7 +120,7 @@ def test_headline_reports_the_live_version_and_never_a_pooled_total(site):
     record = {"days_missed": 1, "days_late": 1, "mae_model": 999.0}
     pending = {"verdict": "pending", "days_scored": 3}
     text = site.live_headline(record, era, 4, pending)
-    assert "Version 4 since 2026-11-06" in text and "3 are in" in text
+    assert "Version 4 has run since 2026-11-06" in text and "3 are in" in text
     assert "999" not in text
     done = {
         "verdict": "not shown",
