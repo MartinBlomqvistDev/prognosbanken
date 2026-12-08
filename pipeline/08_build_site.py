@@ -286,7 +286,7 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         f'<text x="{x(i):.1f}" y="{height - 1.5 * pad + 16:.1f}" text-anchor="middle" '
         f'class="tick">{str(d)[5:]}</text>'
         for i, d in enumerate(days)
-        if i % step == 0 or i == len(days) - 1
+        if i % step == 0 or (i == len(days) - 1 and i % step > step / 2)
     )
     return (
         f'<svg viewBox="0 0 {width} {height}" role="img" '
@@ -621,9 +621,11 @@ details {{ margin: 8px 0; }} .legend span {{ display: inline-block; margin-right
 </head>
 <body>
 <h1>Prognosbanken SE4</h1>
-<p class="muted">A forecast of tomorrow's day-ahead electricity price for southern Sweden,
-issued every morning before the auction, scored against yesterday's curve when the result
-is published, on a record that is never edited. Built {built}.</p>
+<p class="muted">Every morning before the auction closes, a model forecasts tomorrow's day-ahead
+electricity price in southern Sweden (SE4), hour by hour. When the prices are published, the
+forecast is scored against the simplest alternative: that tomorrow costs the same as today.
+Each forecast is committed before the auction. Nothing in the record has been changed
+afterwards, apart from one status change described in the repository. Built {built}.</p>
 
 <h2>Latest forecast</h2>
 {forecast_html}
