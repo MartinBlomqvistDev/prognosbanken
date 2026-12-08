@@ -626,6 +626,7 @@ electricity price in southern Sweden (SE4), hour by hour. When the prices are pu
 forecast is scored against the simplest alternative: that tomorrow costs the same as today.
 Each forecast is committed before the auction. Nothing in the record has been changed
 afterwards, apart from one status change described in the repository. Built {built}.</p>
+<p>Built and run by Martin Blomqvist. <a href="https://www.linkedin.com/in/martin-blomqvist">LinkedIn</a>, <a href="https://github.com/MartinBlomqvistDev">GitHub</a>. Code and every forecast: <a href="https://github.com/MartinBlomqvistDev/prognosbanken">github.com/MartinBlomqvistDev/prognosbanken</a>.</p>
 
 <h2>Latest forecast</h2>
 {forecast_html}
@@ -681,7 +682,7 @@ International (CC BY 4.0)</a>.
 ECMWF does not accept any liability whatsoever for any error or omission in the data, their
 availability, or for any loss or damage arising from their use. Changes: six points and eight
 variables of each day's 12 UTC run, turned into model features. Code and every forecast ever
-issued: the repository this page is served from.</p>
+issued: <a href="https://github.com/MartinBlomqvistDev/prognosbanken">github.com/MartinBlomqvistDev/prognosbanken</a>. Martin Blomqvist, <a href="https://www.linkedin.com/in/martin-blomqvist">LinkedIn</a>.</p>
 </body>
 </html>
 """
