@@ -236,7 +236,7 @@ run; scores in `results/backtest.csv`.
 ### Third measured result: what the forecast inputs buy
 
 Version 2 keeps the model and adds three inputs, each with its own
-availability stamp (`PLAN_V2.md` has the sources and the reasons):
+availability stamp:
 
 - The ECMWF IFS run of 12 UTC on the day before issue, from Open-Meteo's
   archive of past runs, at six points in and around SE4. Eight variables for

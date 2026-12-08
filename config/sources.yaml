@@ -36,7 +36,7 @@ sources:
     availability: {kind: "published_at_local", day_offset: -1, time: "13:00"}
     note: "Mirror of the day-ahead auction. Primary source is ENTSO-E once a token exists."
 
-  # Version 2 inputs. Verified by live requests on 2026-10-29; see PLAN_V2.md.
+  # Version 2 inputs. Verified by live requests on 2026-10-29.
   openmeteo_ifs:
     url: "https://single-runs-api.open-meteo.com/v1/forecast"
     model: "ecmwf_ifs"
