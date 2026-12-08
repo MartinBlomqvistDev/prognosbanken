@@ -49,7 +49,7 @@ def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
     n = len(rows)
     lo = min(rows["q10"].min(), rows["persistence"].min(), 0.0)
     hi = max(rows["q90"].max(), rows["persistence"].max()) * 1.05 or 1.0
-    pad_l, pad_r, pad_t, pad_b = 44, 8, 8, 24
+    pad_l, pad_r, pad_t, pad_b = 60, 8, 8, 44
 
     def x(i: int) -> float:
         return pad_l + i * (width - pad_l - pad_r) / max(n - 1, 1)
@@ -66,7 +66,7 @@ def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
     )
     hours = pd.to_datetime(rows["target_utc"]).dt.tz_convert(TZ).dt.hour
     ticks = "".join(
-        f'<text class="tick" x="{x(i):.1f}" y="{height - 6}" text-anchor="middle">{h:02d}</text>'
+        f'<text class="tick" x="{x(i):.1f}" y="{height - 26}" text-anchor="middle">{h:02d}</text>'
         for i, h in enumerate(hours)
         if h % 3 == 0
     )
@@ -87,7 +87,12 @@ def svg_forecast(document: dict, width: int = 720, height: int = 240) -> str:
         f'<polygon points="{band}" class="band"/>'
         f'<polyline points="{path("persistence")}" class="persistence"/>'
         f'<polyline points="{path("pred")}" class="model"/>'
-        f"{ticks}</svg>"
+        f"{ticks}"
+        f'<text class="tick" x="{(pad_l + width - pad_r) / 2:.1f}" y="{height - 4}" '
+        'text-anchor="middle">Hour of the delivery day, Swedish time</text>'
+        f'<text class="tick" x="14" y="{(pad_t + height - pad_b) / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 14 {(pad_t + height - pad_b) / 2:.1f})">EUR/MWh</text>'
+        "</svg>"
     )
 
 
@@ -250,7 +255,7 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
     """Daily MAE of model and persistence as two polylines."""
     if scored.empty:
         return "<p>No scored days yet.</p>"
-    pad = 36
+    pad = 48
     xs = list(range(len(scored)))
     ymax = max(scored["mae_model"].max(), scored["mae_persistence"].max()) * 1.1 or 1.0
 
@@ -258,7 +263,7 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         return pad + (width - 2 * pad) * (i / max(len(xs) - 1, 1))
 
     def y(v: float) -> float:
-        return height - pad - (height - 2 * pad) * (v / ymax)
+        return pad / 2 + (height - 1.5 * pad - pad / 2) * (1 - v / ymax)
 
     def path(col: str) -> str:
         return " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(scored[col]))
@@ -275,6 +280,14 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         f'<line x1="{pad}" x2="{width - pad}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="grid"/>'
         for v in [0, ymax / 2, ymax]
     )
+    days = list(scored["issue_day"])
+    step = max(1, round(len(days) / 6))
+    dates = "".join(
+        f'<text x="{x(i):.1f}" y="{height - 1.5 * pad + 16:.1f}" text-anchor="middle" '
+        f'class="tick">{str(d)[5:]}</text>'
+        for i, d in enumerate(days)
+        if i % step == 0 or i == len(days) - 1
+    )
     return (
         f'<svg viewBox="0 0 {width} {height}" role="img" '
         'aria-label="Daily MAE, model against persistence">'
@@ -282,9 +295,11 @@ def svg_lines(scored: pd.DataFrame, width: int = 720, height: int = 240) -> str:
         f'<polyline points="{path("mae_persistence")}" class="persistence"/>'
         f'<polyline points="{path("mae_model")}" class="model"/>'
         f"{dots('mae_persistence', 'dot-persistence')}{dots('mae_model', 'dot-model')}"
-        f'<text x="{pad}" y="{height - 8}" class="tick">{scored["issue_day"].iloc[0]}</text>'
-        f'<text x="{width - pad}" y="{height - 8}" text-anchor="end" class="tick">'
-        f"{scored['issue_day'].iloc[-1]}</text>"
+        f"{dates}"
+        f'<text class="tick" x="{width / 2:.1f}" y="{height - 4}" text-anchor="middle">'
+        "Day the forecast was issued</text>"
+        f'<text class="tick" x="14" y="{height / 2:.1f}" text-anchor="middle" '
+        f'transform="rotate(-90 14 {height / 2:.1f})">MAE, EUR/MWh</text>'
         "</svg>"
     )
 
@@ -412,6 +427,11 @@ def render() -> str:
         live, era, SOURCES.model_version, reading(scorecard, model)
     )
     tails_html = tails_paragraph(era) if era else ""
+    scored_live = (
+        scored[scored["model"] == model]
+        if not scored.empty and "model" in scored.columns
+        else scored
+    )
     bt_tails = ""
     if "peak_hit_rate_model" in backtest.columns:
         bt_tails = (
@@ -613,8 +633,8 @@ is published, on a record that is never edited. Built {built}.</p>
 {tails_html}
 <p class="legend"><span><i style="border-color: var(--model)"></i>model</span>
 <span><i style="border-color: var(--persistence); border-top-style: dashed"></i>persistence</span>
-<span class="muted">daily mean absolute error, EUR/MWh</span></p>
-{svg_lines(scored)}
+<span class="muted">version {SOURCES.model_version}, daily mean absolute error</span></p>
+{svg_lines(scored_live)}
 {missed_html}
 {late_html}
 {eras_html}
