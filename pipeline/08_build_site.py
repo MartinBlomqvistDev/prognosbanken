@@ -699,6 +699,7 @@ body {{ background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-
   margin: 0 auto; max-width: 760px; padding: 24px 16px; }}
 h1 {{ font-size: 1.6rem; margin: 0 0 4px; }} h2 {{ font-size: 1.15rem; margin-top: 32px; }}
 p.lead {{ font-size: 1.05rem; }} .muted {{ color: var(--muted); }}
+a {{ color: var(--model); }}
 svg {{ width: 100%; height: auto; display: block; margin: 12px 0; }}
 .model {{ fill: none; stroke: var(--model); stroke-width: 2; }}
 .band {{ fill: var(--band); stroke: none; }} ul.drivers {{ columns: 2; font-size: 0.9rem; }}
