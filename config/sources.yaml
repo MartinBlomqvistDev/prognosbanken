@@ -55,6 +55,29 @@ sources:
       kalmar: {lat: 56.66, lon: 16.36}
       ljungby: {lat: 56.83, lon: 13.94}        # inland
     note: "ECMWF IFS HRES 9 km, one archived run per day, six points. CC BY 4.0, non-commercial."
+  # Version 5 candidate. The same run and variables at points where the price
+  # SE4 follows is set: SE3, west Jutland (DK1) and Germany. Points fixed on
+  # 2026-12-18, before any run that used them. Version 4 does not read this.
+  openmeteo_ifs_wide:
+    url: "https://single-runs-api.open-meteo.com/v1/forecast"
+    model: "ecmwf_ifs"
+    run_hour_utc: 12
+    run_day_offset: -1
+    forecast_days: 4
+    first_day: "2024-03-14"
+    availability: {kind: "run_lag_hours", hours: 7}
+    variables: [temperature_2m, wind_speed_10m, wind_speed_100m, wind_direction_100m,
+                precipitation, snowfall, cloud_cover, shortwave_radiation]
+    points:
+      se3_vanern: {lat: 58.40, lon: 12.30}       # SE3 wind, west
+      se3_bergslagen: {lat: 59.60, lon: 15.20}   # SE3 wind, inland
+      se3_stockholm: {lat: 59.33, lon: 18.07}    # SE3 demand
+      dk1_jutland: {lat: 56.10, lon: 8.30}       # DK1 wind
+      de_bight: {lat: 54.30, lon: 6.60}          # German North Sea offshore
+      de_schleswig: {lat: 54.50, lon: 9.40}      # German onshore wind, north
+      de_brandenburg: {lat: 52.60, lon: 13.40}   # German onshore wind and solar, east
+      de_bavaria: {lat: 48.40, lon: 11.60}       # German solar, south
+    note: "ECMWF IFS HRES 9 km, as openmeteo_ifs, at eight points outside SE4. CC BY 4.0, non-commercial."
   entsoe_dayahead_prices:
     url: "https://web-api.tp.entsoe.eu/api"
     document_type: "A44"

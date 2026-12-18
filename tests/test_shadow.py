@@ -1,0 +1,256 @@
+"""The version 5 shadow: its own record, the same inputs, and the rule in advance."""
+
+import json
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from prognos import shadow
+from prognos.config import load_sources
+from prognos.live import LateIssueError, _rows_hash
+from tests.test_live import data  # noqa: F401  (module-scoped fixture)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _days(prices: list[list[float]]) -> pd.DataFrame:
+    start = date(2025, 1, 1)
+    return pd.DataFrame(
+        [
+            {"issue_day": start + timedelta(days=i), "price_lag1d": p}
+            for i, day in enumerate(prices)
+            for p in day
+        ]
+    )
+
+
+def test_level_and_scale_look_only_at_the_window_up_to_the_day():
+    frame = _days([[10, 20, 30]] * 5 + [[1000, 2000, 3000]])
+    stats = shadow.level_and_scale(frame, window=3)
+    assert stats["level"].isna().sum() == 2
+    assert stats["level"].iloc[2] == 20
+    assert stats["scale"].iloc[2] == 10
+    # A shock on the last day moves that day only.
+    assert stats["level"].iloc[4] == 20
+    assert stats["level"].iloc[5] > 20
+
+
+def test_scale_never_falls_below_the_floor():
+    frame = _days([[50, 50, 50]] * 3)
+    assert shadow.level_and_scale(frame, window=3)["scale"].iloc[-1] == shadow.MAD_FLOOR
+
+
+def test_normalised_forecast_maps_back_to_eur():
+    class Echo:
+        def predict(self, frame):
+            norm = frame[shadow.NORMALISED]
+            return pd.DataFrame(
+                {"pred": norm, "q10": norm - 1, "q50": norm, "q90": norm + 1}
+            )
+
+    frame = pd.DataFrame(
+        {"price": [40.0, 80.0], "level": [50.0, 50.0], "scale": [10.0, 20.0]}
+    )
+    frame[shadow.NORMALISED] = (frame["price"] - frame["level"]) / frame["scale"]
+    out = shadow.FittedNormalised(Echo()).predict(frame)
+    assert out["pred"].tolist() == [40.0, 80.0]
+    # The interval scales with the recent MAD.
+    assert (out["q90"] - out["q10"]).tolist() == [20.0, 40.0]
+
+
+def _doc(day: date, preds: list[float], issued: datetime, model: str) -> dict:
+    hours = pd.date_range(
+        datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC),
+        periods=len(preds),
+        freq="h",
+    )
+    rows = [
+        {
+            "target_utc": t.isoformat(),
+            "pred": p,
+            "q10": p - 5,
+            "q90": p + 5,
+            "persistence": 50.0,
+        }
+        for t, p in zip(hours, preds, strict=True)
+    ]
+    return {
+        "issue_day": day.isoformat(),
+        "target_day": (day + timedelta(days=1)).isoformat(),
+        "issued_utc": issued.isoformat(),
+        "model": model,
+        "rows_sha256": _rows_hash(rows),
+        "rows": rows,
+    }
+
+
+def test_score_pair_compares_the_same_hours_and_marks_late_days():
+    sources = load_sources()
+    day = date(2026, 12, 1)
+    truth = pd.Series(
+        [10.0, 100.0, 10.0],
+        index=pd.date_range("2026-12-02", periods=3, freq="h", tz=UTC),
+    )
+    early = datetime(2026, 12, 1, 7, 30, tzinfo=UTC)
+    cand = _doc(day, [10.0, 90.0, 10.0], early, "candidate")
+    live = _doc(day, [20.0, 50.0, 20.0], early, "v4")
+    record = shadow.score_pair(cand, live, truth, sources)
+    assert record["status"] == "scored"
+    assert record["mae_candidate"] == pytest.approx(10 / 3, abs=1e-3)
+    assert record["mae_v4"] == pytest.approx(70 / 3, abs=1e-3)
+    late = _doc(day, [10.0, 90.0, 10.0], datetime(2026, 12, 1, 11, 0, tzinfo=UTC), "c")
+    assert shadow.score_pair(late, live, truth, sources)["status"] == "late"
+    assert shadow.score_pair(cand, live, truth.iloc[:2], sources) is None
+
+
+def _cards(tmp_path: Path, n: int, candidate: float, battery: float) -> Path:
+    out = tmp_path / "scorecard" / "median_mad"
+    out.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for i in range(n):
+        day = date(2027, 1, 1) + timedelta(days=i)
+        v4 = 40 + rng.normal(0, 5)
+        card = {
+            "issue_day": day.isoformat(),
+            "status": "scored",
+            "mae_candidate": v4 - candidate + rng.normal(0, 0.5),
+            "mae_v4": v4,
+            "battery_eur_candidate": battery,
+            "battery_eur_v4": 30.0,
+        }
+        (out / f"{day}.json").write_text(json.dumps(card), encoding="utf-8")
+    return tmp_path
+
+
+def test_the_rule_waits_for_sixty_days(tmp_path):
+    records = _cards(tmp_path, shadow.DECISION_DAYS - 1, 5.0, 30.0)
+    assert shadow.verdict(records, "median_mad")["verdict"] == "pending"
+
+
+def test_a_clear_gain_replaces_version_4_only_if_the_battery_holds(tmp_path):
+    better = _cards(tmp_path / "a", 70, 5.0, 30.0)
+    out = shadow.verdict(better, "median_mad")
+    assert out["verdict"] == "replaces version 4"
+    assert out["days_scored"] == shadow.DECISION_DAYS
+    worse_battery = _cards(tmp_path / "b", 70, 5.0, 29.0)
+    assert shadow.verdict(worse_battery, "median_mad")["verdict"] == "version 4 stays"
+
+
+def test_issue_writes_the_candidate_beside_version_4(tmp_path, data, monkeypatch):  # noqa: F811
+    from tests.test_features_v2 import _weather
+
+    # The synthetic history is just long enough for version 4; a short window
+    # keeps the first days in training.
+    monkeypatch.setattr(shadow, "WINDOW", 3)
+    dayahead, volumes, consumption = data
+    last = dayahead["time_utc"].max()
+    today = last.tz_convert(UTC).date() - timedelta(days=1)
+    now = datetime(today.year, today.month, today.day, 7, 20, tzinfo=UTC)
+    first_run = (last - pd.Timedelta(days=60)).replace(hour=12).to_pydatetime()
+    weather = _weather(load_sources(), first_run, 61)
+    sources = load_sources()
+    args = (today, now, dayahead, volumes, consumption, weather, sources)
+    path = shadow.issue(tmp_path, "median_mad", *args)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert path.parent == tmp_path / "forecasts" / "median_mad"
+    assert doc["model"] == shadow.CANDIDATES["median_mad"]
+    assert doc["scale"] >= shadow.MAD_FLOOR
+    assert all(r["q10"] <= r["pred"] <= r["q90"] for r in doc["rows"])
+    with pytest.raises(FileExistsError):
+        shadow.issue(tmp_path, "median_mad", *args)
+    late = now.replace(hour=11)
+    with pytest.raises(LateIssueError):
+        shadow.issue(tmp_path, "median_mad", today - timedelta(days=1), late, *args[2:])
+
+
+def test_the_live_job_never_runs_the_shadow():
+    assert "shadow" not in (ROOT / "src" / "prognos" / "live.py").read_text(
+        encoding="utf-8"
+    )
+    daily = (ROOT / ".github" / "workflows" / "daily.yml").read_text(encoding="utf-8")
+    assert "shadow" not in daily
+
+
+def test_the_shadow_writes_only_to_its_own_branch_and_saves_no_cache():
+    text = (ROOT / ".github" / "workflows" / "shadow.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["run"]["steps"]
+    uses = [s.get("uses", "") for s in steps]
+    assert "actions/cache@v4" not in uses
+    assert "actions/cache/restore@v4" in uses
+    commit = next(s for s in steps if s.get("name") == "Commit the shadow record")
+    assert commit["working-directory"] == "records"
+    assert "HEAD:shadow" in commit["run"]
+
+
+def test_averaging_trains_each_fold_only_on_earlier_days(monkeypatch):
+    seen = []
+
+    class Constant:
+        def __init__(self, value):
+            self.value = value
+
+        def predict(self, x):
+            return np.full(len(x), self.value)
+
+    def fake_train(frame, features, target):
+        seen.append(frame["issue_day"].max())
+        return Constant(10.0)
+
+    def fake_fit(frame, features, target, refit=False):
+        seen.append(frame["issue_day"].max())
+        return type("F", (), {"booster": Constant(20.0)})()
+
+    monkeypatch.setattr(shadow, "_train", fake_train)
+    monkeypatch.setattr(shadow, "fit", fake_fit)
+    days = pd.date_range("2024-01-01", periods=200, freq="D").date
+    frame = pd.DataFrame(
+        {
+            "issue_day": np.repeat(days, 2),
+            "target_utc": np.arange(400),
+            "price": 15.0,
+            "price_lag1d": 15.0,
+            "price_lag7d": 15.0,
+        }
+    )
+    run = shadow.averaged_backtest(frame, days[150], days[164])
+    assert run["issue_day"].min() == days[150]
+    assert max(seen) < days[164]
+    assert run["pred_avg_112"].eq(15.0).all()
+    assert run["pred_avg_56_112"].round(6).eq(round(40 / 3, 6)).all()
+
+
+def test_wide_weather_joins_beside_version_4s_weather_without_overwriting():
+    from tests.test_features_v2 import _weather
+
+    sources = load_sources()
+    wide_only = sources.model_copy(
+        update={
+            "sources": {
+                **sources.sources,
+                "openmeteo_ifs": sources.sources[shadow.WIDE_SOURCE],
+            }
+        }
+    )
+    first_run = datetime(2025, 1, 1, 12, tzinfo=UTC)
+    weather = _weather(wide_only, first_run, 3)
+    day = date(2025, 1, 3)
+    frame = pd.DataFrame(
+        {
+            "issue_day": day,
+            "target_utc": pd.date_range(
+                "2025-01-03 23:00", periods=24, freq="h", tz=UTC
+            ),
+            "ws100_mean": 1.0,
+        }
+    )
+    out = shadow.add_wide_weather(frame, weather, sources)
+    assert out["ws100_mean"].eq(1.0).all()
+    assert "w_ws100_de_bight" in out.columns
+    assert "avail_w_ws100_de_bight" in out.columns
+    assert out["w_ws100_mean"].notna().all()
+    # The run of 12 UTC the day before issue, public seven hours later.
+    assert (out["avail_w_ws100_mean"] == pd.Timestamp("2025-01-02 19:00", tz=UTC)).all()
