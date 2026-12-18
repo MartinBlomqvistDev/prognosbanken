@@ -1,0 +1,86 @@
+name: shadow
+
+# Version 5 candidates beside the live forecast. This runs after every run of
+# the daily workflow, reads the inputs that run fetched, and commits only to the
+# shadow branch. Nothing here can stop, delay or change the live record: daily
+# does not wait for it, and it never writes to main.
+on:
+  workflow_run:
+    workflows: [daily]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shadow
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # The tip of main holds the code and version 4's forecast from the run
+      # that just finished.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/checkout@v4
+        with:
+          ref: shadow
+          path: records
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      # The newest cache is the one the daily run just saved, so the candidates
+      # see the data version 4 was issued from. Nothing is saved back.
+      - name: Restore the daily workflow's inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: raw-from-daily
+          restore-keys: raw-
+
+      - run: uv sync --frozen
+
+      - name: Look for the load forecast
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: uv run python pipeline/01_fetch.py --only entsoe_load_forecast
+
+      - name: Run the candidates
+        run: uv run python pipeline/10_shadow.py --records records
+
+      - name: Commit the shadow record
+        working-directory: records
+        run: |
+          git config user.name "MartinBlomqvistDev"
+          git config user.email "cm.blomqvist@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          if ! git diff --cached --quiet -- forecasts; then
+            what=issue
+          elif ! git diff --cached --quiet -- scorecard; then
+            what=score
+          else
+            what=refresh
+          fi
+          git commit -m "shadow $what $(date -u +%Y-%m-%d)"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:shadow; then
+              exit 0
+            fi
+            sleep 20
+            git pull --rebase origin shadow || true
+          done
+          exit 1
