@@ -10,7 +10,7 @@ Live page: https://martinblomqvistdev.github.io/prognosbanken/
 
 ## Where it stands
 
-As of 2026-12-07:
+As of 2026-12-18:
 
 - The live model is version 4: LightGBM on past prices, settled production and
   consumption, the calendar and an archived ECMWF weather run. It issued its
@@ -29,6 +29,10 @@ As of 2026-12-07:
   both its scored days and lost both to yesterday's prices. Version 3 trailed
   yesterday's prices over five days, MAE 48.2 against 35.6, and beat them on
   one.
+- Version 5 is being chosen beside the live forecast, on a branch of its own.
+  One candidate, version 4 with weather from SE3, Denmark and Germany, passed
+  the entry test and issues there every morning. It replaces version 4 only if
+  it wins over its first 60 scored days.
 - Running cost is zero.
 
 ## What is in the repository
@@ -37,6 +41,8 @@ As of 2026-12-07:
 - `scorecard/`: one file per scored day, written once the truth is complete.
 - `docs/index.html`: the page, rebuilt by every run.
 - `results/`: the backtest tables quoted below.
+- The `shadow` branch: the version 5 candidates' forecasts, scorecards and
+  verdicts, kept apart from the record.
 - `pipeline/`: the numbered steps, and `src/prognos/`: the code they call.
 - `data/raw/`: archived third-party data; `data/raw/NOTICE.md` has the
   licences.
@@ -439,6 +445,67 @@ version 3.
 Because it trains on the newest days, whose settled consumption eSett still
 revises for about a week, a rerun on later data does not reproduce a version 4
 forecast exactly. The committed forecast file is the record.
+
+### Version 5 in the shadow
+
+Version 5 is chosen beside the live forecast. Each morning after version 4
+has issued, a candidate issues its own forecast from the same inputs. Its record
+is kept on the
+[`shadow` branch](https://github.com/MartinBlomqvistDev/prognosbanken/tree/shadow),
+and nothing it does can change `forecasts/`, `scorecard/` or the page.
+
+Two rules decide.
+
+The entry test decides which candidate may run in the shadow. Its MAE on issue
+days 2024-07-01 to 2025-06-30 must be lower than version 4's, both refitted on
+the same folds from the same feature table (`pipeline/09_select_v5.py`). That
+year already decided versions 3 and 4, so it is no longer a clean test. It only
+keeps out a candidate that is worse there. The test was written on 2026-12-18,
+after the first two candidates below had failed on that year and before the
+third was run. The wide weather would also pass version 3's stricter rule,
+since its interval clears zero.
+
+The forward rule decides between the candidate and version 4. The candidate
+replaces version 4 only if, over its first 60 scored days, the paired 95 %
+bootstrap interval of its MAE gain lies above zero and the toy battery earns no
+less on its forecast. A day counts only if both forecasts were issued before
+the auction closed. Days after the sixtieth never enter.
+
+Three candidates have been through the entry test. The gain is the cut in MAE
+against version 4 on the same days, so a positive number favours the candidate:
+
+| Candidate | MAE | MAE v4 | Gain % (95 % CI) | Mean error | Outcome |
+|---|---|---|---|---|---|
+| Normalised prices, 91-day window | 23.5 | 23.4 | -0.6 (-4.6 to +3.5) | -4.4 | out |
+| Version 4 averaged with a 112-day model | 23.5 | 23.3 | -1.2 (-3.3 to +1.6) | -0.7 | out |
+| Wide weather | 22.0 | 23.4 | +6.0 (+3.7 to +8.2) | -0.6 | in the shadow |
+
+Version 4's mean error on the same year is -1.1.
+
+The first candidate rescales every price before training. Each price, the
+target included, is centred on the median of SE4's prices over the last days
+and divided by their median absolute deviation. The forecast is mapped back the
+same way. The window was picked from 28, 56 and 91 days by the lowest MAE. All
+three lost to version 4 by 0.6 to 0.7 %. They also ran further below the truth,
+with a mean error of -3.4 to -4.4 (`results/select_v5_window.csv`).
+
+The second averages version 4 with a model trained on the last 112 days only,
+or with two trained on the last 56 and 112 days. Both lost, by 1.2 and 2.3 %
+(`results/select_v5_average.csv`). It is refitted every week. Its version 4
+is refitted the same way, which is why its MAE v4 differs.
+
+Both reshape the price history that version 4 already reads. The third adds
+something version 4 does not see: the same ECMWF IFS run at eight points in
+the markets around SE4. Three are in SE3 (Vänern, Bergslagen, Stockholm), one
+in Jutland (DK1) and four in Germany (the North Sea offshore area, Schleswig,
+Brandenburg, Bavaria). The variables and the availability rule
+are version 4's, and the points were fixed in `config/sources.yaml` before the
+run. In version 3's rule, weather was the one group that earned its place. The
+wide weather cuts MAE by 6.0 % and halves the mean error
+(`results/select_v5_weather.csv`).
+
+A candidate with the gas price waits for permission from the owners of the
+price data.
 
 ## Data
 
