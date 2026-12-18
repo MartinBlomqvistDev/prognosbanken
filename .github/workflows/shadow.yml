@@ -20,7 +20,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 330
     steps:
       # The tip of main holds the code and version 4's forecast from the run
       # that just finished.
@@ -46,7 +46,29 @@ jobs:
           key: raw-from-daily
           restore-keys: raw-
 
+      # The wide weather is the candidate's own input. The daily workflow never
+      # fetches it, so the shadow keeps it in a cache of its own. The first run
+      # fetches the history from March 2024; later runs only the open month.
+      - name: Restore the wide weather
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw/openmeteo_ifs_wide
+          key: wide-${{ github.run_id }}
+          restore-keys: wide-
+
       - run: uv sync --frozen
+
+      - name: Fetch the wide weather
+        timeout-minutes: 300
+        run: uv run python pipeline/01_fetch.py --patient --only openmeteo_ifs_wide
+
+      # Saved even when the fetch fails, so a long first fetch is never lost.
+      - name: Save the wide weather
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw/openmeteo_ifs_wide
+          key: wide-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Look for the load forecast
         continue-on-error: true

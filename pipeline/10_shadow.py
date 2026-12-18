@@ -1,7 +1,8 @@
 """Step 10: the version 5 shadow. Issue, score and judge each candidate.
 
 Run by ``.github/workflows/shadow.yml`` after every run of the daily workflow,
-on the inputs that run left in the cache. A candidate issues only on a day
+on the inputs that run left in the cache, plus the wide weather the shadow
+fetches and caches for itself. A candidate issues only on a day
 version 4 has already issued, so both forecasts come from the same data and the
 same morning. Everything is written under ``--records``, a checkout of the
 ``shadow`` branch; nothing in ``forecasts/``, ``scorecard/`` or ``docs/`` is
@@ -24,7 +25,7 @@ from prognos.fetch import load_source
 from prognos.live import LateIssueError
 from prognos.live import forecast_path as live_forecast_path
 from prognos.publication import publication_report
-from prognos.shadow import CANDIDATES, issue, score_all, verdict
+from prognos.shadow import CANDIDATES, WIDE_SOURCE, issue, score_all, verdict
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,6 +54,7 @@ def main() -> None:
                     load_source("esett_volumes"),
                     load_source("esett_consumption"),
                     load_source("openmeteo_ifs"),
+                    load_source(WIDE_SOURCE),
                     sources,
                 )
                 print(f"{candidate}: issued {path}")
