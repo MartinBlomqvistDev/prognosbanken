@@ -140,31 +140,47 @@ def test_a_clear_gain_replaces_version_4_only_if_the_battery_holds(tmp_path):
     assert shadow.verdict(worse_battery, "median_mad")["verdict"] == "version 4 stays"
 
 
-def test_issue_writes_the_candidate_beside_version_4(tmp_path, data, monkeypatch):  # noqa: F811
+def _wide_only(sources):
+    return sources.model_copy(
+        update={
+            "sources": {
+                **sources.sources,
+                "openmeteo_ifs": sources.sources[shadow.WIDE_SOURCE],
+            }
+        }
+    )
+
+
+def test_issue_writes_the_candidate_beside_version_4(tmp_path, data):  # noqa: F811
     from tests.test_features_v2 import _weather
 
-    # The synthetic history is just long enough for version 4; a short window
-    # keeps the first days in training.
-    monkeypatch.setattr(shadow, "WINDOW", 3)
     dayahead, volumes, consumption = data
     last = dayahead["time_utc"].max()
     today = last.tz_convert(UTC).date() - timedelta(days=1)
     now = datetime(today.year, today.month, today.day, 7, 20, tzinfo=UTC)
     first_run = (last - pd.Timedelta(days=60)).replace(hour=12).to_pydatetime()
-    weather = _weather(load_sources(), first_run, 61)
     sources = load_sources()
-    args = (today, now, dayahead, volumes, consumption, weather, sources)
-    path = shadow.issue(tmp_path, "median_mad", *args)
+    weather = _weather(sources, first_run, 61)
+    wide = _weather(_wide_only(sources), first_run, 61)
+    args = (today, now, dayahead, volumes, consumption, weather, wide, sources)
+    path = shadow.issue(tmp_path, "wide_weather", *args)
     doc = json.loads(path.read_text(encoding="utf-8"))
-    assert path.parent == tmp_path / "forecasts" / "median_mad"
-    assert doc["model"] == shadow.CANDIDATES["median_mad"]
-    assert doc["scale"] >= shadow.MAD_FLOOR
+    assert path.parent == tmp_path / "forecasts" / "wide_weather"
+    assert doc["model"] == shadow.CANDIDATES["wide_weather"]
+    assert doc["wide_weather_run_utc"] == doc["weather_run_utc"]
     assert all(r["q10"] <= r["pred"] <= r["q90"] for r in doc["rows"])
     with pytest.raises(FileExistsError):
-        shadow.issue(tmp_path, "median_mad", *args)
+        shadow.issue(tmp_path, "wide_weather", *args)
     late = now.replace(hour=11)
     with pytest.raises(LateIssueError):
-        shadow.issue(tmp_path, "median_mad", today - timedelta(days=1), late, *args[2:])
+        shadow.issue(
+            tmp_path, "wide_weather", today - timedelta(days=1), late, *args[2:]
+        )
+    # Without the wide run the candidate does not issue on version 4's weather alone.
+    with pytest.raises(RuntimeError, match="no wide weather run"):
+        shadow.issue(
+            tmp_path / "other", "wide_weather", *args[:6], wide.iloc[0:0], sources
+        )
 
 
 def test_the_live_job_never_runs_the_shadow():
@@ -175,12 +191,18 @@ def test_the_live_job_never_runs_the_shadow():
     assert "shadow" not in daily
 
 
-def test_the_shadow_writes_only_to_its_own_branch_and_saves_no_cache():
+def test_the_shadow_writes_only_to_its_own_branch_and_its_own_cache():
     text = (ROOT / ".github" / "workflows" / "shadow.yml").read_text(encoding="utf-8")
     steps = yaml.safe_load(text)["jobs"]["run"]["steps"]
     uses = [s.get("uses", "") for s in steps]
     assert "actions/cache@v4" not in uses
     assert "actions/cache/restore@v4" in uses
+    # The only cache it saves is the wide weather, under a key the daily
+    # workflow's restore (prefix raw-) can never pick up.
+    saves = [s for s in steps if s.get("uses") == "actions/cache/save@v4"]
+    assert len(saves) == 1
+    assert saves[0]["with"]["path"] == "data/raw/openmeteo_ifs_wide"
+    assert not saves[0]["with"]["key"].startswith("raw-")
     commit = next(s for s in steps if s.get("name") == "Commit the shadow record")
     assert commit["working-directory"] == "records"
     assert "HEAD:shadow" in commit["run"]
@@ -227,14 +249,7 @@ def test_wide_weather_joins_beside_version_4s_weather_without_overwriting():
     from tests.test_features_v2 import _weather
 
     sources = load_sources()
-    wide_only = sources.model_copy(
-        update={
-            "sources": {
-                **sources.sources,
-                "openmeteo_ifs": sources.sources[shadow.WIDE_SOURCE],
-            }
-        }
-    )
+    wide_only = _wide_only(sources)
     first_run = datetime(2025, 1, 1, 12, tzinfo=UTC)
     weather = _weather(wide_only, first_run, 3)
     day = date(2025, 1, 3)

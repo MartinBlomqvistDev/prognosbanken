@@ -5,15 +5,17 @@ job fetched, and its record lives on the ``shadow`` branch, never in
 ``forecasts/`` or ``scorecard/``. The live code path does not import this
 module.
 
-The first candidate normalises the target. Every price, the target and the
-price features alike, is centred on the median of the last ``window`` days of
-SE4 prices and divided by their median absolute deviation (MAD), and the
-forecast is mapped back the same way. The median and MAD come from
-``price_lag1d`` over the issue days up to the row's own, so they inherit the
-leakage clearance of that column. A fixed monotone transform would do nothing
-to a median (L1) model; the point is that the level and the scale move with the
-recent market, so a volatile month can produce a wider daily shape than a calm
-one.
+The candidate in the shadow is version 4 with a second set of weather
+columns: the same ECMWF IFS run at points in SE3, Denmark and Germany, where the
+price SE4 couples to is set (``openmeteo_ifs_wide`` in ``config/sources.yaml``).
+The columns are built under version 4's availability rule and the model is
+version 4's, refitted on the same days.
+
+Two earlier candidates are kept here because ``pipeline/09_select_v5.py``
+reruns them: a normalised target (each price centred on the median of the last
+``window`` days of SE4 prices and divided by their median absolute deviation)
+and an average of version 4 with models trained on shorter windows. Neither
+passed the gate below, so neither issues.
 
 Before a candidate may enter the shadow it has to pass a gate on the rule's
 year, issue days 2024-07-01 to 2025-06-30, which lie before the test window: its
@@ -60,7 +62,6 @@ MAD_FLOOR = 1.0
 WINDOWS = (28, 56, 91)
 WINDOW = 91
 DECISION_DAYS = 60
-CANDIDATES = {"median_mad": f"lgbm_l1_conformal_v5_median_mad_{WINDOW}d"}
 
 # Price columns that carry a level are centred and scaled; differences and
 # spreads are only scaled; ranks and every non-price feature are left alone.
@@ -220,6 +221,7 @@ def averaged_backtest(
 
 WIDE_SOURCE = "openmeteo_ifs_wide"
 WIDE_PREFIX = "w_"
+CANDIDATES = {"wide_weather": "lgbm_l1_conformal_v5_wide_weather"}
 
 
 def add_wide_weather(
@@ -274,6 +276,7 @@ def issue(
     volumes: pd.DataFrame,
     consumption: pd.DataFrame,
     weather: pd.DataFrame,
+    wide: pd.DataFrame,
     sources: Sources,
 ) -> Path:
     """Write the candidate's forecast for ``today``, under the live job's rules.
@@ -291,12 +294,15 @@ def issue(
     if now_utc.astimezone(UTC) >= gate:
         raise LateIssueError(f"past gate closure {gate:%H:%M} UTC for {today}")
     run = allowed_run(today, sources.sources["openmeteo_ifs"], archived_runs(weather))
+    wide_run = allowed_run(today, sources.sources[WIDE_SOURCE], archived_runs(wide))
+    if wide_run is None:
+        # Without it the candidate would be version 4 under another name.
+        raise RuntimeError(f"no wide weather run allowed for {today}")
     frame = build_features_v3(
         dayahead, volumes, consumption, weather, sources, end=today
     )
-    raw = add_derived(frame)
-    data = normalise(raw, WINDOW)
-    features = candidate_features(data)
+    data = add_derived(add_wide_weather(frame, wide, sources))
+    features = feature_columns(data)
     train = data[data["issue_day"] < today].dropna(subset=[TARGET])
     row = data[data["issue_day"] == today].copy()
     if row.empty:
@@ -308,8 +314,7 @@ def issue(
     gaps = row[features].isna().sum()
     if (gaps > 1).any():
         raise RuntimeError(f"missing features for {today}: {gaps[gaps > 1].to_dict()}")
-    pred = fit_normalised(train, features).predict(row)
-    persistence = raw.loc[row.index, "price_lag1d"]
+    pred = fit(train, features, TARGET, refit=True).predict(row)
     rows = [
         {
             "target_utc": t.isoformat(),
@@ -323,10 +328,11 @@ def issue(
             pred["pred"],
             pred["q10"],
             pred["q90"],
-            persistence,
+            row["price_lag1d"],
             strict=True,
         )
     ]
+    runs = {"weather_run_utc": run, "wide_weather_run_utc": wide_run}
     document = {
         "issue_day": today.isoformat(),
         "issued_utc": now_utc.astimezone(UTC).isoformat(timespec="seconds"),
@@ -334,10 +340,7 @@ def issue(
         "area": sources.area,
         "unit": "EUR/MWh",
         "model": CANDIDATES[candidate],
-        "window_days": WINDOW,
-        "level": round(float(row["level"].iloc[0]), 3),
-        "scale": round(float(row["scale"].iloc[0]), 3),
-        **({"weather_run_utc": run.isoformat(timespec="minutes")} if run else {}),
+        **{k: v.isoformat(timespec="minutes") for k, v in runs.items() if v},
         "rows_sha256": _rows_hash(rows),
         "rows": rows,
     }
