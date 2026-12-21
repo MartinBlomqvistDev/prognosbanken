@@ -32,7 +32,8 @@ run with these prices, is stricter: its MAE on the rule's year must be lower
 than both version 4's and the wide-weather candidate's on the same folds. Both
 prices are used with their owners' written permission, on the condition that
 they are not published, so they stay in the local cache and the run-time
-feature table and never reach a committed file.
+feature table and never reach a committed file. It did not pass, so it does
+not issue.
 """
 
 import hashlib
