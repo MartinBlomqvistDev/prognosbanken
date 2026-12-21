@@ -120,10 +120,10 @@ sources:
       SE4: "10Y1001A1001A47J"
     note: "Day-ahead total load forecast for SE4, 15-minute. Fetched to record when it appears."
 
-  # Version 5 candidate: fuel and carbon prices. Neither is open data; both
-  # owners agreed in writing on 2026-12-21 to this use (fetched at run time,
-  # used as model inputs, never committed or republished). Version 4 does not
-  # read these.
+  # Version 5 candidate: gas and carbon prices. Both owners agreed on 2026-12-21
+  # to this project's use of them as model inputs. The prices are never committed
+  # or republished, and 01_fetch.py reads them only when named with --only.
+  # Version 4 does not read them.
   the_gas:
     url: "https://api.tradinghub.eu/api/dataexport/xmlexport/PricesEnergyImbalance"
     first_day: "2022-10-01"

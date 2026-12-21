@@ -33,6 +33,9 @@ from prognos.models import (
 )
 
 USER_AGENT = "prognosbanken/0.1 (research, public data; cm.blomqvist@gmail.com)"
+FUEL_USER_AGENT = "prognosbanken/0.1 (non-commercial research)"
+# Used with their owners' permission, so fetched only when named.
+ON_REQUEST = frozenset({"the_gas", "eex_eua"})
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 ESETT_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.000Z"
 DAYAHEAD_CONCURRENCY = 8
@@ -157,9 +160,8 @@ def parse_eex(body: bytes) -> pd.DataFrame:
     aviation allowances and cancelled auctions are left out.
     """
     with warnings.catch_warnings():
-        warnings.simplefilter(
-            "ignore", UserWarning
-        )  # the file carries no default style
+        # openpyxl warns that the file carries no default style.
+        warnings.simplefilter("ignore", UserWarning)
         raw = pd.read_excel(io.BytesIO(body), header=5).iloc[:, 1:7]
     raw.columns = ["date", "time", "name", "contract", "status", "price"]
     keep = raw[(raw["contract"] == EUA_CONTRACT) & (raw["status"] == "successful")]
@@ -171,35 +173,40 @@ def parse_eex(body: bytes) -> pd.DataFrame:
     return _day_rows(list(daily.index), [float(v) for v in daily], "eua_auction", 0)
 
 
-def fetch_the_month(
-    client: httpx.Client, source: Source, month: date, today: date
-) -> pd.DataFrame:
-    last = min(next_month(month) - timedelta(days=1), today)
-    params = {"startDate": f"{month:%Y-%m-%d}", "endDate": f"{last:%Y-%m-%d}"}
-    response = client.get(source.url, params=params)
-    response.raise_for_status()
-    return parse_the(response.content)
-
-
 @lru_cache(maxsize=8)
-def _eex_year(url: str) -> bytes:
-    with _client() as client:
+def _download(url: str) -> bytes:
+    """A file that covers many months, downloaded once per run."""
+    with _client(user_agent=FUEL_USER_AGENT) as client:
         response = client.get(url)
         response.raise_for_status()
         return response.content
 
 
-def fetch_eua_month(source: Source, month: date) -> pd.DataFrame:
-    """The month's auctions, cut from the year's report, downloaded once per run."""
-    frame = parse_eex(_eex_year(source.url.format(year=month.year)))
+def _month_of(frame: pd.DataFrame, month: date) -> pd.DataFrame:
+    """The rows whose German calendar day lies in ``month``."""
+    if frame.empty:
+        return frame
     local = frame["time_utc"].dt.tz_convert(GERMAN_TZ)
     mask = (local.dt.year == month.year) & (local.dt.month == month.month)
     return frame[mask].reset_index(drop=True)
 
 
-def _client(timeout: float = 120.0) -> httpx.Client:
+def fetch_gas_month(
+    source: Source, month: date, first: date, today: date
+) -> pd.DataFrame:
+    """The month's gas days, cut from one request for ``first`` to ``today``."""
+    url = f"{source.url}?startDate={first:%Y-%m-%d}&endDate={today:%Y-%m-%d}"
+    return _month_of(parse_the(_download(url)), month)
+
+
+def fetch_eua_month(source: Source, month: date) -> pd.DataFrame:
+    """The month's auctions, cut from the year's report."""
+    return _month_of(parse_eex(_download(source.url.format(year=month.year))), month)
+
+
+def _client(timeout: float = 120.0, user_agent: str = USER_AGENT) -> httpx.Client:
     return httpx.Client(
-        headers={"User-Agent": USER_AGENT},
+        headers={"User-Agent": user_agent},
         timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT_SECONDS),
     )
 
@@ -284,12 +291,14 @@ def fetch_source(
     source = sources.sources[name]
     start = source.first_day or sources.history_start
     written: list[Path] = []
+    first_open: date | None = None
     with _client() as client:
         # Tomorrow may open a new month, and its auction result is out today.
         for month in months_between(start, today + timedelta(days=1)):
             path = cache_path(name, month)
             if path.exists() and is_complete(month, today) and not force:
                 continue
+            first_open = first_open or month
             if name.startswith("esett_"):
                 frame = fetch_esett_month(client, source, name, month)
             elif name == "dayahead_prices":
@@ -297,7 +306,7 @@ def fetch_source(
             elif name.startswith("openmeteo_"):
                 frame = fetch_openmeteo_month(client, source, month, today)
             elif name == "the_gas":
-                frame = fetch_the_month(client, source, month, today)
+                frame = fetch_gas_month(source, month, first_open, today)
             elif name == "eex_eua":
                 frame = fetch_eua_month(source, month)
             elif name.startswith("entsoe_"):

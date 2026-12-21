@@ -509,18 +509,16 @@ The fourth adds two prices to the wide weather: the German gas price (Trading
 Hub Europe's VTP daily average) and the auction price of EU emission allowances
 (EEX). Each row gets the newest value public at the issue time, which is the gas
 day two days before and the last auction before the issue day. Its entry test
-was stricter, since it also had to beat the wide weather on its own. The test
-was written on 2026-12-21, before the run. It failed: against the wide weather
-the gain was -0.7 % (-2.3 to +0.7) (`results/select_v5_fuel.csv`). Both prices
-are used with their owners' permission and are not published, so they are not
-in the repository.
+was stricter and was written on 2026-12-21, before the run: its MAE also had to
+be lower than the wide-weather candidate's. It failed. Against that candidate
+its gain is -0.7 % (-2.3 to +0.7) (`results/select_v5_fuel.csv`).
 
 ## Data
 
-Every source is public. `config/sources.yaml` lists each with its availability
-rule. `results/data_gaps.csv` reports coverage per source; the "missing
-intervals" count for eSett before 2023-05-22 is the hourly settlement period
-and is expected.
+Everything the live forecast reads is public. `config/sources.yaml` lists every
+source with its availability rule. `results/data_gaps.csv` reports coverage per
+source; the "missing intervals" count for eSett before 2023-05-22 is the hourly
+settlement period and is expected.
 
 - Day-ahead prices: [Elpriset just nu.se](https://www.elprisetjustnu.se),
   which takes them from the ENTSO-E Transparency Platform, where the auction
@@ -536,6 +534,11 @@ and is expected.
   below. Its API needs a free token, `ENTSOE_TOKEN`, in `.env` locally and as
   a repository secret for the job. Since version 3 the forecast reads nothing
   from the ENTSO-E API, so a failure there cannot stop the forecast.
+- Gas price: [VTP daily average price, Trading Hub Europe GmbH](https://api.tradinghub.eu/api/dataexport/manual/en).
+  Carbon price: [EU ETS primary auction results, European Energy Exchange AG](https://public.eex-group.com/eex/eua-auction-report/emission-spot-primary-market-auction-report-2026-data.xlsx).
+  Only the fourth version 5 candidate reads them. They are used with their
+  owners' permission, are not in the repository and are fetched only by name:
+  `pipeline/01_fetch.py --only the_gas eex_eua`.
 
 The weather runs and the SE4 load forecasts are committed under `data/raw/`
 (a few MB), so that a fresh runner fetches only the months still open;
@@ -557,7 +560,7 @@ only by the late cron in the evening, after gate closure.
 
 ```bash
 uv sync
-uv run python pipeline/01_fetch.py                    # ENTSO-E sources need ENTSOE_TOKEN
+uv run python pipeline/01_fetch.py                    # ENTSO-E sources need ENTSOE_TOKEN; skips gas and carbon
 uv run python pipeline/02_build_features.py          # every feature table
 uv run python pipeline/03_baselines.py
 uv run python pipeline/04_train_gbm.py                # version 1
