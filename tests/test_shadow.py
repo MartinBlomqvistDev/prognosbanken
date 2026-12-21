@@ -354,3 +354,35 @@ def test_the_fuel_prices_are_never_committed():
     assert "data/raw/*" in ignore
     assert not any(line.startswith("!data/raw/the_gas") for line in ignore)
     assert not any(line.startswith("!data/raw/eex_eua") for line in ignore)
+
+
+def test_the_gas_history_is_one_request_cut_into_months(tmp_path, monkeypatch):
+    from prognos import fetch
+
+    urls = []
+
+    def download(url):
+        urls.append(url)
+        return _the_xml({"2022-10-01": 160.0, "2022-10-31": 120.0, "2022-11-01": 90.0})
+
+    monkeypatch.setattr(fetch, "RAW_DIR", tmp_path)
+    monkeypatch.setattr(fetch, "_download", download)
+    fetch.fetch_source("the_gas", load_sources(), today=date(2022, 11, 2))
+    assert set(urls) == {
+        "https://api.tradinghub.eu/api/dataexport/xmlexport/PricesEnergyImbalance"
+        "?startDate=2022-10-01&endDate=2022-11-02"
+    }
+    files = sorted((tmp_path / "the_gas").glob("*.parquet"))
+    assert [len(pd.read_parquet(f)) for f in files] == [2, 1]
+    # A later run asks only from the first month still open.
+    urls.clear()
+    fetch.fetch_source("the_gas", load_sources(), today=date(2022, 11, 20))
+    assert all("startDate=2022-11-01" in u for u in urls)
+
+
+def test_prices_used_by_permission_are_fetched_only_by_name():
+    from prognos.fetch import ON_REQUEST
+
+    assert ON_REQUEST == {shadow.GAS_SOURCE, shadow.EUA_SOURCE}
+    code = (ROOT / "pipeline" / "01_fetch.py").read_text(encoding="utf-8")
+    assert "if n not in ON_REQUEST" in code
