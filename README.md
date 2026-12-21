@@ -471,7 +471,7 @@ bootstrap interval of its MAE gain lies above zero and the toy battery earns no
 less on its forecast. A day counts only if both forecasts were issued before
 the auction closed. Days after the sixtieth never enter.
 
-Three candidates have been through the entry test. The gain is the cut in MAE
+Four candidates have been through the entry test. The gain is the cut in MAE
 against version 4 on the same days, so a positive number favours the candidate:
 
 | Candidate | MAE | MAE v4 | Gain % (95 % CI) | Mean error | Outcome |
@@ -479,6 +479,7 @@ against version 4 on the same days, so a positive number favours the candidate:
 | Normalised prices, 91-day window | 23.5 | 23.4 | -0.6 (-4.6 to +3.5) | -4.4 | out |
 | Version 4 averaged with a 112-day model | 23.5 | 23.3 | -1.2 (-3.3 to +1.6) | -0.7 | out |
 | Wide weather | 22.0 | 23.4 | +6.0 (+3.7 to +8.2) | -0.6 | in the shadow |
+| Wide weather with gas and carbon | 22.1 | 23.4 | +5.3 (+3.1 to +7.7) | 0.0 | out |
 
 Version 4's mean error on the same year is -1.1.
 
@@ -504,8 +505,15 @@ run. In version 3's rule, weather was the one group that earned its place. The
 wide weather cuts MAE by 6.0 % and halves the mean error
 (`results/select_v5_weather.csv`).
 
-A candidate with the gas price waits for permission from the owners of the
-price data.
+The fourth adds two prices to the wide weather: the German gas price (Trading
+Hub Europe's VTP daily average) and the auction price of EU emission allowances
+(EEX). Each row gets the newest value public at the issue time, which is the gas
+day two days before and the last auction before the issue day. Its entry test
+was stricter, since it also had to beat the wide weather on its own. The test
+was written on 2026-12-21, before the run. It failed: against the wide weather
+the gain was -0.7 % (-2.3 to +0.7) (`results/select_v5_fuel.csv`). Both prices
+are used with their owners' permission and are not published, so they are not
+in the repository.
 
 ## Data
 
