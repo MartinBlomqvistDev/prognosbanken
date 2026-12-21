@@ -25,6 +25,14 @@ same feature table (``pipeline/09_select_v5.py``). The gate was written on
 and before the wide-weather candidate was run. The rule that then decides
 between a candidate and version 4 on forward days was written before the first
 shadow forecast and is stated in the README.
+
+A fourth candidate adds the German gas price and the EU allowance auction price
+to the wide weather (``add_fuel``). Its gate, written on 2026-12-21 before any
+run with these prices, is stricter: its MAE on the rule's year must be lower
+than both version 4's and the wide-weather candidate's on the same folds. Both
+prices are used with their owners' written permission, on the condition that
+they are not published, so they stay in the local cache and the run-time
+feature table and never reach a committed file.
 """
 
 import hashlib
@@ -249,6 +257,43 @@ def add_wide_weather(
         for c in joined.columns
     ]
     return pd.concat([frame, joined], axis=1)
+
+
+# Candidate 4: the gas and carbon prices, on top of the wide weather.
+
+GAS_SOURCE = "the_gas"
+EUA_SOURCE = "eex_eua"
+FUEL_COLUMNS = {GAS_SOURCE: "gas_vtp", EUA_SOURCE: "eua_auction"}
+
+
+def add_fuel(
+    frame: pd.DataFrame, fuel: dict[str, pd.DataFrame], sources: Sources
+) -> pd.DataFrame:
+    """``frame`` with the newest gas and carbon price public at each issue time.
+
+    A day's value is public ``hours`` after its interval ends, by the source's
+    availability rule, and each row takes the newest value public by its
+    ``issue_utc``: the gas day two days before the issue day, and the last
+    auction on or before the day before, carried over weekends and holidays.
+    One value per issue day, the same for every hour.
+    """
+    out = frame.copy()
+    order = out["issue_utc"].sort_values()
+    for name, column in FUEL_COLUMNS.items():
+        hours = sources.sources[name].availability.hours
+        values = fuel[name][["end_utc", column]].copy()
+        values[f"avail_{column}"] = values["end_utc"] + pd.Timedelta(hours=hours)
+        values = values.drop(columns="end_utc").sort_values(f"avail_{column}")
+        joined = pd.merge_asof(
+            order.to_frame().reset_index(),
+            values,
+            left_on="issue_utc",
+            right_on=f"avail_{column}",
+            direction="backward",
+        ).set_index("index")
+        out[column] = joined[column]
+        out[f"avail_{column}"] = joined[f"avail_{column}"]
+    return out
 
 
 # The live shadow

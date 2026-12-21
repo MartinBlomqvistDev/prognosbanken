@@ -20,6 +20,14 @@ replaces version 4.
   points in SE3, west Jutland and Germany. Monthly folds, as in step 5. Writes
   ``results/select_v5_weather.csv``. Needs ``01_fetch.py --only
   openmeteo_ifs_wide`` first.
+- ``gas_carbon``: the wide-weather candidate plus the newest German gas price
+  (Trading Hub Europe's VTP daily average) and EU allowance auction price (EEX)
+  public at each issue time. Monthly folds. Its gate, written on 2026-12-21
+  before any run with these prices: its MAE must be lower than both version
+  4's and the wide-weather candidate's on the same folds, so that it cannot
+  pass on the weather's gain alone. Writes ``results/select_v5_fuel.csv``,
+  which holds errors only; the prices are used with their owners' permission
+  and never written out. Needs ``01_fetch.py --only the_gas eex_eua`` first.
 """
 
 import argparse
@@ -33,9 +41,12 @@ from prognos.features import FEATURES_PATH_V3
 from prognos.fetch import load_source
 from prognos.model import paired_skill, rolling_backtest
 from prognos.shadow import (
+    EUA_SOURCE,
+    GAS_SOURCE,
     TARGET,
     WIDE_SOURCE,
     WINDOWS,
+    add_fuel,
     add_wide_weather,
     averaged_backtest,
     rolling_backtest_normalised,
@@ -98,11 +109,31 @@ def wide_weather(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def gas_carbon(frame: pd.DataFrame) -> pd.DataFrame:
+    sources = load_sources()
+    v4 = rolling_backtest(frame, TARGET, RULE_START, refit=True)
+    reference = daily_mae(v4)
+    wide = add_wide_weather(frame, load_source(WIDE_SOURCE), sources)
+    wide_run = rolling_backtest(wide, TARGET, RULE_START, refit=True)
+    fuel = {name: load_source(name) for name in (GAS_SOURCE, EUA_SOURCE)}
+    run = rolling_backtest(
+        add_fuel(wide, fuel, sources), TARGET, RULE_START, refit=True
+    )
+    rows = [
+        row("version 4", v4, "pred", reference),
+        row("version 4 with the wide weather", wide_run, "pred", reference),
+        row("wide weather with gas and carbon", run, "pred", reference),
+    ]
+    over_wide = row("gain over the wide weather", run, "pred", daily_mae(wide_run))
+    print(over_wide, flush=True)
+    return pd.DataFrame([*rows, over_wide])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--candidate",
-        choices=["median_mad", "window_average", "wide_weather"],
+        choices=["median_mad", "window_average", "wide_weather", "gas_carbon"],
         required=True,
     )
     args = parser.parse_args()
@@ -112,8 +143,10 @@ def main() -> None:
         table, name = median_mad(frame), "select_v5_window.csv"
     elif args.candidate == "window_average":
         table, name = window_average(frame), "select_v5_average.csv"
-    else:
+    elif args.candidate == "wide_weather":
         table, name = wide_weather(frame), "select_v5_weather.csv"
+    else:
+        table, name = gas_carbon(frame), "select_v5_fuel.csv"
     table.to_csv(RESULTS / name, index=False)
     print(table.round(3).to_string(index=False))
 

@@ -119,3 +119,18 @@ sources:
     zones:
       SE4: "10Y1001A1001A47J"
     note: "Day-ahead total load forecast for SE4, 15-minute. Fetched to record when it appears."
+
+  # Version 5 candidate: fuel and carbon prices. Neither is open data; both
+  # owners agreed in writing on 2026-12-21 to this use (fetched at run time,
+  # used as model inputs, never committed or republished). Version 4 does not
+  # read these.
+  the_gas:
+    url: "https://api.tradinghub.eu/api/dataexport/xmlexport/PricesEnergyImbalance"
+    first_day: "2022-10-01"
+    availability: {kind: "lag_hours", hours: 24}   # final "after 07:00" German time the next morning; a day of margin
+    note: "Trading Hub Europe VTP daily average gas price, EUR/MWh, per gas day (06:00 to 06:00 German time). Used with the owner's permission; not to be republished."
+  eex_eua:
+    url: "https://public.eex-group.com/eex/eua-auction-report/emission-spot-primary-market-auction-report-{year}-data.xlsx"
+    first_day: "2022-01-01"
+    availability: {kind: "lag_hours", hours: 0}    # results about 11:01 CET on the auction day; usable from the next day
+    note: "EEX EU ETS primary market auction clearing price, EUR/tCO2, mean of the day's successful EUA auctions. Free public download; not to be republished."
