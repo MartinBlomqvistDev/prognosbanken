@@ -269,3 +269,88 @@ def test_wide_weather_joins_beside_version_4s_weather_without_overwriting():
     assert out["w_ws100_mean"].notna().all()
     # The run of 12 UTC the day before issue, public seven hours later.
     assert (out["avail_w_ws100_mean"] == pd.Timestamp("2025-01-02 19:00", tz=UTC)).all()
+
+
+def _the_xml(days: dict[str, float]) -> bytes:
+    items = "".join(
+        f"<PricesEnergyImbalance><Gasday>{d}</Gasday>"
+        f"<VTPDailyAveragePrice>{p}</VTPDailyAveragePrice>"
+        "<Unit>EUR/MWh</Unit></PricesEnergyImbalance>"
+        for d, p in days.items()
+    )
+    return f"<PricesEnergyImbalance>{items}</PricesEnergyImbalance>".encode()
+
+
+def test_a_gas_day_runs_from_six_to_six_german_time():
+    from prognos.fetch import parse_the
+
+    frame = parse_the(_the_xml({"2025-01-15": 40.0, "2025-07-15": 35.0}))
+    assert frame["gas_vtp"].tolist() == [40.0, 35.0]
+    # 06:00 CET is 05:00 UTC in winter, 06:00 CEST is 04:00 UTC in summer.
+    assert frame["time_utc"].dt.hour.tolist() == [5, 4]
+    assert (frame["end_utc"] - frame["time_utc"]).dt.days.tolist() == [1, 1]
+
+
+def test_only_successful_general_allowance_auctions_count(tmp_path):
+    from prognos.fetch import parse_eex
+
+    head = [[None] * 7 for _ in range(5)]
+    cols = [None, "Date", "Time", "Auction Name", "Contract", "Status", "Price"]
+    rows = [
+        [None, "2025-03-03", "11:00", "EU", "T3PA", "successful", 70.0],
+        [None, "2025-03-03", "11:00", "DE", "T3PA", "successful", 72.0],
+        [None, "2025-03-04", "11:00", "EUAA", "EAA3", "successful", 99.0],
+        [None, "2025-03-05", "11:00", "EU", "T3PA", "cancelled", 99.0],
+    ]
+    path = tmp_path / "eua.xlsx"
+    pd.DataFrame([*head, cols, *rows]).to_excel(path, header=False, index=False)
+    frame = parse_eex(path.read_bytes())
+    assert frame["eua_auction"].tolist() == [71.0]
+    assert frame["time_utc"].iloc[0] == pd.Timestamp("2025-03-02 23:00", tz="UTC")
+
+
+def test_fuel_prices_are_the_newest_public_at_the_issue_time():
+    sources = load_sources()
+    days = [date(2025, 3, d) for d in range(3, 8)]  # Monday 3 to Friday 7 March
+    issue = pd.DataFrame(
+        {
+            "issue_day": days,
+            "issue_utc": pd.to_datetime(
+                [datetime(d.year, d.month, d.day, 9, tzinfo=UTC) for d in days]
+            ),
+        }
+    )
+    gas_days = [date(2025, 3, d) for d in range(1, 8)]
+    gas = pd.DataFrame(
+        {
+            "end_utc": pd.to_datetime(
+                [datetime(d.year, d.month, d.day, 5, tzinfo=UTC) for d in gas_days]
+            )
+            + pd.Timedelta(days=1),
+            "gas_vtp": [float(d.day) for d in gas_days],
+        }
+    )
+    # Auctions on Monday 3 and Thursday 6 March only.
+    eua = pd.DataFrame(
+        {
+            "end_utc": pd.to_datetime(
+                ["2025-03-03 23:00", "2025-03-06 23:00"], utc=True
+            ),
+            "eua_auction": [3.0, 6.0],
+        }
+    )
+    out = shadow.add_fuel(issue, {"the_gas": gas, "eex_eua": eua}, sources)
+    # The gas day two days before the issue day.
+    assert out["gas_vtp"].tolist() == [1.0, 2.0, 3.0, 4.0, 5.0]
+    # The last auction on or before the day before, carried forward.
+    assert out["eua_auction"].tolist()[1:] == [3.0, 3.0, 3.0, 6.0]
+    assert np.isnan(out["eua_auction"].iloc[0])
+    assert (out["avail_gas_vtp"] <= out["issue_utc"]).all()
+    assert (out["avail_eua_auction"].dropna() <= out["issue_utc"][1:]).all()
+
+
+def test_the_fuel_prices_are_never_committed():
+    ignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "data/raw/*" in ignore
+    assert not any(line.startswith("!data/raw/the_gas") for line in ignore)
+    assert not any(line.startswith("!data/raw/eex_eua") for line in ignore)

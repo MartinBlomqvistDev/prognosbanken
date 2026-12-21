@@ -10,10 +10,15 @@ fetching so that tests run against fixtures without network access.
 """
 
 import asyncio
+import io
 import time
+import warnings
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 import pandas as pd
@@ -102,6 +107,94 @@ def parse_dayahead(body: bytes) -> pd.DataFrame:
     frame["time_utc"] = pd.to_datetime(frame["time_utc"], utc=True)
     frame["end_utc"] = pd.to_datetime(frame["end_utc"], utc=True)
     return frame
+
+
+# Version 5 candidate: gas and carbon prices, one value per day
+
+GERMAN_TZ = ZoneInfo("Europe/Berlin")
+GAS_DAY_START_HOUR = 6
+EUA_CONTRACT = "T3PA"
+
+
+def _day_rows(
+    days: list[date], values: list[float], column: str, hour: int
+) -> pd.DataFrame:
+    """One row per day, its interval starting at ``hour`` German time, in UTC."""
+    start = [datetime(d.year, d.month, d.day, hour, tzinfo=GERMAN_TZ) for d in days]
+    frame = pd.DataFrame({"time_utc": start, column: values})
+    frame["time_utc"] = pd.to_datetime(frame["time_utc"], utc=True)
+    frame["end_utc"] = [
+        pd.Timestamp(
+            datetime(d.year, d.month, d.day, hour, tzinfo=GERMAN_TZ) + timedelta(days=1)
+        ).tz_convert("UTC")
+        for d in days
+    ]
+    return frame.sort_values("time_utc").reset_index(drop=True)
+
+
+def parse_the(body: bytes) -> pd.DataFrame:
+    """THE's XML export: the VTP daily average price per gas day.
+
+    A gas day runs from 06:00 to 06:00 German time, so that is the interval
+    the availability rule is counted from.
+    """
+    root = ET.fromstring(body)
+    days, values = [], []
+    for item in root.iter("PricesEnergyImbalance"):
+        day, price = item.findtext("Gasday"), item.findtext("VTPDailyAveragePrice")
+        if day and price:
+            days.append(date.fromisoformat(day[:10]))
+            values.append(float(price))
+    if not days:
+        return pd.DataFrame(columns=["time_utc", "gas_vtp", "end_utc"])
+    return _day_rows(days, values, "gas_vtp", GAS_DAY_START_HOUR)
+
+
+def parse_eex(body: bytes) -> pd.DataFrame:
+    """EEX's yearly auction report: mean clearing price of the day's EUA auctions.
+
+    Only successful auctions of the general allowance (``T3PA``) count; the
+    aviation allowances and cancelled auctions are left out.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter(
+            "ignore", UserWarning
+        )  # the file carries no default style
+        raw = pd.read_excel(io.BytesIO(body), header=5).iloc[:, 1:7]
+    raw.columns = ["date", "time", "name", "contract", "status", "price"]
+    keep = raw[(raw["contract"] == EUA_CONTRACT) & (raw["status"] == "successful")]
+    daily = (
+        keep.assign(date=pd.to_datetime(keep["date"]).dt.date)
+        .groupby("date")["price"]
+        .mean()
+    )
+    return _day_rows(list(daily.index), [float(v) for v in daily], "eua_auction", 0)
+
+
+def fetch_the_month(
+    client: httpx.Client, source: Source, month: date, today: date
+) -> pd.DataFrame:
+    last = min(next_month(month) - timedelta(days=1), today)
+    params = {"startDate": f"{month:%Y-%m-%d}", "endDate": f"{last:%Y-%m-%d}"}
+    response = client.get(source.url, params=params)
+    response.raise_for_status()
+    return parse_the(response.content)
+
+
+@lru_cache(maxsize=8)
+def _eex_year(url: str) -> bytes:
+    with _client() as client:
+        response = client.get(url)
+        response.raise_for_status()
+        return response.content
+
+
+def fetch_eua_month(source: Source, month: date) -> pd.DataFrame:
+    """The month's auctions, cut from the year's report, downloaded once per run."""
+    frame = parse_eex(_eex_year(source.url.format(year=month.year)))
+    local = frame["time_utc"].dt.tz_convert(GERMAN_TZ)
+    mask = (local.dt.year == month.year) & (local.dt.month == month.month)
+    return frame[mask].reset_index(drop=True)
 
 
 def _client(timeout: float = 120.0) -> httpx.Client:
@@ -203,6 +296,10 @@ def fetch_source(
                 frame = fetch_dayahead_month(source, month, sources.area, today)
             elif name.startswith("openmeteo_"):
                 frame = fetch_openmeteo_month(client, source, month, today)
+            elif name == "the_gas":
+                frame = fetch_the_month(client, source, month, today)
+            elif name == "eex_eua":
+                frame = fetch_eua_month(source, month)
             elif name.startswith("entsoe_"):
                 old = pd.read_parquet(path) if path.exists() else None
                 frame = fetch_entsoe_month(client, source, month, datetime.now(UTC))

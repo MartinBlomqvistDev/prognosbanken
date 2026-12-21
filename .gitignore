@@ -29,6 +29,7 @@ results/*
 !results/select_v5_window.csv
 !results/select_v5_average.csv
 !results/select_v5_weather.csv
+!results/select_v5_fuel.csv
 !results/forecast_publication.csv
 .env
 .wrangler/
