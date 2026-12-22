@@ -5,11 +5,12 @@ job fetched, and its record lives on the ``shadow`` branch, never in
 ``forecasts/`` or ``scorecard/``. The live code path does not import this
 module.
 
-The candidate in the shadow is version 4 with a second set of weather
-columns: the same ECMWF IFS run at points in SE3, Denmark and Germany, where the
-price SE4 couples to is set (``openmeteo_ifs_wide`` in ``config/sources.yaml``).
-The columns are built under version 4's availability rule and the model is
-version 4's, refitted on the same days.
+Two candidates are in the shadow. The first is version 4 with a second set of
+weather columns: the same ECMWF IFS run at points in SE3, Denmark and Germany,
+where the price SE4 couples to is set (``openmeteo_ifs_wide`` in
+``config/sources.yaml``). The columns are built under version 4's availability
+rule and the model is version 4's, refitted on the same days. The second is the
+fifth candidate below.
 
 Two earlier candidates are kept here because ``pipeline/09_select_v5.py``
 reruns them: a normalised target (each price centred on the median of the last
@@ -41,7 +42,8 @@ lower MAE than both version 4 and the wide-weather candidate on the same folds.
 It is run once, with one set of columns and no variants, and it is the last
 candidate to use that year. The idea came from version 4's errors, on that year
 among others, and the columns were picked on issue days 2025-07-01 to
-2026-10-30, so passing is weak evidence and the forward days decide.
+2026-10-30, so passing is weak evidence and the forward days decide. It passed on
+2026-12-22.
 """
 
 import hashlib
@@ -239,7 +241,10 @@ def averaged_backtest(
 
 WIDE_SOURCE = "openmeteo_ifs_wide"
 WIDE_PREFIX = "w_"
-CANDIDATES = {"wide_weather": "lgbm_l1_conformal_v5_wide_weather"}
+CANDIDATES = {
+    "wide_weather": "lgbm_l1_conformal_v5_wide_weather",
+    "weather_change": "lgbm_l1_conformal_v5_weather_change",
+}
 
 
 def add_wide_weather(
@@ -380,6 +385,21 @@ def add_late_prices(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def candidate_frame(
+    candidate: str,
+    frame: pd.DataFrame,
+    weather: pd.DataFrame,
+    wide: pd.DataFrame,
+    sources: Sources,
+) -> pd.DataFrame:
+    """Version 4's feature table with the columns ``candidate`` adds to it."""
+    out = add_wide_weather(frame, wide, sources)
+    if candidate == "weather_change":
+        runs = {"openmeteo_ifs": weather, WIDE_SOURCE: wide}
+        out = add_late_prices(add_weather_change(out, runs, sources))
+    return out
+
+
 # The live shadow
 
 
@@ -425,12 +445,12 @@ def issue(
     run = allowed_run(today, sources.sources["openmeteo_ifs"], archived_runs(weather))
     wide_run = allowed_run(today, sources.sources[WIDE_SOURCE], archived_runs(wide))
     if wide_run is None:
-        # Without it the candidate would be version 4 under another name.
+        # Without it a candidate would issue on version 4's weather alone.
         raise RuntimeError(f"no wide weather run allowed for {today}")
     frame = build_features_v3(
         dayahead, volumes, consumption, weather, sources, end=today
     )
-    data = add_derived(add_wide_weather(frame, wide, sources))
+    data = add_derived(candidate_frame(candidate, frame, weather, wide, sources))
     features = feature_columns(data)
     train = data[data["issue_day"] < today].dropna(subset=[TARGET])
     row = data[data["issue_day"] == today].copy()
@@ -555,10 +575,10 @@ def score_all(
 def verdict(records: Path, candidate: str) -> dict:
     """The rule: the candidate's first ``DECISION_DAYS`` scored days against version 4.
 
-    The candidate replaces version 4 only if its paired 95 % interval of the
-    MAE gain lies above zero and its battery value over the same days is not
-    lower. Until the last of those days is scored the verdict is pending, and
-    later days never enter.
+    The candidate beats version 4 only if its paired 95 % interval of the MAE
+    gain lies above zero and its battery value over the same days is not lower.
+    Until the last of those days is scored the verdict is pending, and later days
+    never enter. The README says when a candidate that wins takes over.
     """
     files = sorted((records / "scorecard" / candidate).glob("*.json"))
     days = pd.DataFrame([json.loads(f.read_text(encoding="utf-8")) for f in files])
@@ -578,7 +598,7 @@ def verdict(records: Path, candidate: str) -> dict:
     battery_candidate = float(days["battery_eur_candidate"].mean())
     battery_v4 = float(days["battery_eur_v4"].mean())
     if low > 0 and battery_candidate >= battery_v4:
-        decision = "replaces version 4"
+        decision = "beats version 4"
     elif high < 0:
         decision = "worse than version 4"
     else:

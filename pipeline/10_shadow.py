@@ -6,7 +6,8 @@ fetches and caches for itself. A candidate issues only on a day
 version 4 has already issued, so both forecasts come from the same data and the
 same morning. Everything is written under ``--records``, a checkout of the
 ``shadow`` branch; nothing in ``forecasts/``, ``scorecard/`` or ``docs/`` is
-touched.
+touched. A candidate that fails does not stop the others: the rest issue and
+score, and the step fails at the end.
 
 The step also keeps ``load_forecast_seen.csv``: when the ENTSO-E load forecast
 for SE4 first appears, sampled after each daily run. The live job looks only at
@@ -40,6 +41,7 @@ def main() -> None:
     today = args.today or now.astimezone(sources.tz).date()
     records = args.records
     dayahead = load_source("dayahead_prices")
+    failed = []
     for candidate in CANDIDATES:
         if not live_forecast_path(today).exists():
             print(f"{candidate}: version 4 has not issued for {today}; nothing issued")
@@ -60,6 +62,9 @@ def main() -> None:
                 print(f"{candidate}: issued {path}")
             except (FileExistsError, LateIssueError) as exc:
                 print(f"{candidate}: {exc}")
+            except Exception as exc:
+                failed.append(candidate)
+                print(f"{candidate}: not issued, {type(exc).__name__}: {exc}")
         written = score_all(records, candidate, ROOT / "forecasts", dayahead, sources)
         print(f"{candidate}: scored {len(written)} days")
         result = verdict(records, candidate)
@@ -79,6 +84,8 @@ def main() -> None:
     report = report[report["source"] == "entsoe_load_forecast"]
     report.to_csv(seen, index=False)
     print(f"wrote {seen}: {len(report)} delivery days")
+    if failed:
+        raise SystemExit(f"candidates that did not issue: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
