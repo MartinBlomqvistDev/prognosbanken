@@ -250,7 +250,12 @@ availability stamp:
   precipitation, snowfall, cloud cover and radiation, plus means and maxima
   across points and over the day. The run is public by 19:00 UTC, twelve
   hours before the job. The archive holds it for every day since 2024-03-14,
-  so backtest and live forecast see the same 34 to 58 hour lead.
+  so backtest and live forecast see the same 34 to 58 hour lead. Open-Meteo
+  labels that archive ["IFS Cycle 49R1 hindcasts"](https://open-meteo.com/en/docs/single-runs-api),
+  and ECMWF [put that cycle into operation](https://confluence.ecmwf.int/spaces/FCST/pages/414584216/Implementation+of+IFS+Cycle+49r1)
+  on 2024-11-12. Runs before that date were therefore computed afterwards with
+  a newer model than the one in use at the time. They are still forecasts, not
+  observed weather.
 - The day-ahead prices of DK2, SE3 and DE-LU for the issue day, published
   13:00 the day before like SE4's own, and their spread to SE4.
 - The weekly reservoir filling of Sweden and Norway, public a week after the
@@ -292,9 +297,12 @@ when scheduled on the forecast, 76 % on yesterday's curve. Full table in
 
 A fair reading: the inputs cut MAE by 10 % on a model that was already 17 %
 under persistence, and the gap to the ceiling is in the tails, where one
-negative hour in four is seen coming. A fresher weather run would probably
-buy more. The archive cannot reproduce one, so the live forecast would then
-be a different model from the one tested.
+negative hour in four is seen coming. An earlier edition of this section said
+that a fresher weather run would probably buy more. A test on 2026-12-21 does
+not support that. With weather 24 hours fresher than the morning job can get,
+the MAE of the wide-weather candidate described below fell by 0.9 %, with a
+95 % interval of -0.6 to +2.4. That run used days from July 2025 to October
+2026 and a lighter fit than the live model's.
 
 ### Known weakness: too low when prices are high
 
@@ -460,7 +468,8 @@ The entry test decides which candidate may run in the shadow. Its MAE on issue
 days 2024-07-01 to 2025-06-30 must be lower than version 4's, both refitted on
 the same folds from the same feature table (`pipeline/09_select_v5.py`). That
 year already decided versions 3 and 4, so it is no longer a clean test. It only
-keeps out a candidate that is worse there. The test was written on 2026-12-18,
+keeps out a candidate that is worse there. On 135 of its 365 days the weather is
+a hindcast, as described under version 2. The test was written on 2026-12-18,
 after the first two candidates below had failed on that year and before the
 third was run. The wide weather would also pass version 3's stricter rule,
 since its interval clears zero.
@@ -470,6 +479,13 @@ replaces version 4 only if, over its first 60 scored days, the paired 95 %
 bootstrap interval of its MAE gain lies above zero and the toy battery earns no
 less on its forecast. A day counts only if both forecasts were issued before
 the auction closed. Days after the sixtieth never enter.
+
+Sixty days is short for a gain the size of the wide weather's. On issue days
+2025-07-01 to 2026-10-30 its MAE was 4.8 % lower than version 4's. The interval
+condition, tried on every 60-day stretch of those days starting a week apart,
+would have been met in 35 of 62. If version 4 stays, that can mean too few days
+as well as no gain. This was written on 2026-12-22, with three days scored, and
+the rule is unchanged.
 
 Four candidates have been through the entry test. The gain is the cut in MAE
 against version 4 on the same days, so a positive number favours the candidate:
