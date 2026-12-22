@@ -10,7 +10,7 @@ Live page: https://martinblomqvistdev.github.io/prognosbanken/
 
 ## Where it stands
 
-As of 2026-12-18:
+As of 2026-12-22:
 
 - The live model is version 4: LightGBM on past prices, settled production and
   consumption, the calendar and an archived ECMWF weather run. It issued its
@@ -30,9 +30,11 @@ As of 2026-12-18:
   yesterday's prices over five days, MAE 48.2 against 35.6, and beat them on
   one.
 - Version 5 is being chosen beside the live forecast, on a branch of its own.
-  One candidate, version 4 with weather from SE3, Denmark and Germany, passed
-  the entry test and issues there every morning. It replaces version 4 only if
-  it wins over its first 60 scored days.
+  Two of five candidates have passed the entry test. The first adds weather
+  from SE3, Denmark and Germany and has issued there every morning since
+  2026-12-19. The second also reads how the weather changes from today to
+  tomorrow. A candidate replaces version 4 only if it wins over its first 60
+  scored days.
 - Running cost is zero.
 
 ## What is in the repository
@@ -474,7 +476,7 @@ after the first two candidates below had failed on that year and before the
 third was run. The wide weather would also pass version 3's stricter rule,
 since its interval clears zero.
 
-The forward rule decides between the candidate and version 4. The candidate
+The forward rule decides between a candidate and version 4. A candidate
 replaces version 4 only if, over its first 60 scored days, the paired 95 %
 bootstrap interval of its MAE gain lies above zero and the toy battery earns no
 less on its forecast. A day counts only if both forecasts were issued before
@@ -487,7 +489,14 @@ would have been met in 35 of 62. If version 4 stays, that can mean too few days
 as well as no gain. This was written on 2026-12-22, with three days scored, and
 the rule is unchanged.
 
-Four candidates have been through the entry test. The gain is the cut in MAE
+A second candidate enters the shadow after the first. Each is judged against
+version 4 on its own first 60 scored days, and the live model is not changed
+until both have their verdict. If both win, the one with the lower MAE on the
+days both were scored takes over. Two candidates also have two chances to win
+by luck. This addition was written on 2026-12-22, before the second candidate's
+first forecast.
+
+Five candidates have been through the entry test. The gain is the cut in MAE
 against version 4 on the same days, so a positive number favours the candidate:
 
 | Candidate | MAE | MAE v4 | Gain % (95 % CI) | Mean error | Outcome |
@@ -496,6 +505,7 @@ against version 4 on the same days, so a positive number favours the candidate:
 | Version 4 averaged with a 112-day model | 23.5 | 23.3 | -1.2 (-3.3 to +1.6) | -0.7 | out |
 | Wide weather | 22.0 | 23.4 | +6.0 (+3.7 to +8.2) | -0.6 | in the shadow |
 | Wide weather with gas and carbon | 22.1 | 23.4 | +5.3 (+3.1 to +7.7) | 0.0 | out |
+| Wide weather with change and late prices | 20.4 | 23.4 | +12.9 (+9.6 to +16.4) | +0.1 | in the shadow |
 
 Version 4's mean error on the same year is -1.1.
 
@@ -529,20 +539,22 @@ was stricter and was written on 2026-12-21, before the run: its MAE also had to
 be lower than the wide-weather candidate's. It failed. Against that candidate
 its gain is -0.7 % (-2.3 to +0.7) (`results/select_v5_fuel.csv`).
 
-The rule for a fifth candidate was written on 2026-12-22, before the candidate
-was run on that year. Version 4 starts from the issue day's prices and
-reads the target day's weather, but it never sees the issue day's weather. It
+The fifth starts from something version 4 cannot see. Version 4 reads the issue
+day's prices and the target day's weather, but never the issue day's weather. It
 cannot tell that today is windy and tomorrow will be calm. The candidate adds
 two things to the wide weather. The first is how wind power, temperature and
 radiation change from the issue day to the target day in SE4, in SE3, and in
 Jutland and Germany together. The second is the issue day's last four hourly
 prices, on every row.
 
-The entry test is the same as the fourth's: a lower MAE than both version 4 and
-the wide-weather candidate. The candidate runs once on that year, as one set of
-columns, and is the last to use it. The idea came from version 4's errors, on
-that year among others, and the columns were picked on issue days 2025-07-01 to
-2026-10-30. Passing is therefore weak evidence, and the forward days decide.
+Its entry test was the same as the fourth's: a lower MAE than both version 4 and
+the wide-weather candidate. The test was written and pushed on 2026-12-22 before
+the run, which was made once, on one set of columns. It passed. Its MAE is 7.3 %
+lower than the wide-weather candidate's (3.6 to 10.9)
+(`results/select_v5_change.csv`). The idea came from version 4's errors, on that
+year among others, and the columns were picked on issue days 2025-07-01 to
+2026-10-30. Passing is therefore weak evidence, and the forward days decide. The
+fifth is the last candidate to use that year.
 
 ## Data
 
