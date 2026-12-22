@@ -32,8 +32,7 @@ from prognos.models import (
     ESETT_VOLUMES,
 )
 
-USER_AGENT = "prognosbanken/0.1 (research, public data; cm.blomqvist@gmail.com)"
-FUEL_USER_AGENT = "prognosbanken/0.1 (non-commercial research)"
+USER_AGENT = "prognosbanken/0.1 (non-commercial research)"
 # Used with their owners' permission, so fetched only when named.
 ON_REQUEST = frozenset({"the_gas", "eex_eua"})
 RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
@@ -176,7 +175,7 @@ def parse_eex(body: bytes) -> pd.DataFrame:
 @lru_cache(maxsize=8)
 def _download(url: str) -> bytes:
     """A file that covers many months, downloaded once per run."""
-    with _client(user_agent=FUEL_USER_AGENT) as client:
+    with _client() as client:
         response = client.get(url)
         response.raise_for_status()
         return response.content
@@ -204,9 +203,9 @@ def fetch_eua_month(source: Source, month: date) -> pd.DataFrame:
     return _month_of(parse_eex(_download(source.url.format(year=month.year))), month)
 
 
-def _client(timeout: float = 120.0, user_agent: str = USER_AGENT) -> httpx.Client:
+def _client(timeout: float = 120.0) -> httpx.Client:
     return httpx.Client(
-        headers={"User-Agent": user_agent},
+        headers={"User-Agent": USER_AGENT},
         timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT_SECONDS),
     )
 
