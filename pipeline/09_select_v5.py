@@ -28,16 +28,24 @@ replaces version 4.
   pass on the weather's gain alone. Writes ``results/select_v5_fuel.csv``,
   which holds errors only; the prices are used with their owners' permission
   and never written out. Needs ``01_fetch.py --only the_gas eex_eua`` first.
+- ``weather_change``: the wide-weather candidate plus the change in the weather
+  from the issue day to the target day and the issue day's last four prices.
+  Monthly folds. Its gate, written on 2026-12-22 before the candidate was run on
+  this year, is the one above: its MAE must be lower than both version 4's and
+  the wide-weather candidate's on the same folds. It is run once, as one set of
+  columns, and it is the last candidate to use this year. Writes
+  ``results/select_v5_change.csv``.
 """
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
 from prognos.baselines import TEST_START
 from prognos.config import load_sources
-from prognos.features import FEATURES_PATH_V3
+from prognos.features import FEATURES_PATH_V3, leakage_violations
 from prognos.fetch import load_source
 from prognos.model import paired_skill, rolling_backtest
 from prognos.shadow import (
@@ -47,6 +55,8 @@ from prognos.shadow import (
     WIDE_SOURCE,
     WINDOWS,
     add_fuel,
+    add_late_prices,
+    add_weather_change,
     add_wide_weather,
     averaged_backtest,
     rolling_backtest_normalised,
@@ -54,6 +64,7 @@ from prognos.shadow import (
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
 RULE_START = pd.Timestamp("2024-07-01").date()
+LIVE_SOURCE = "openmeteo_ifs"
 
 
 def daily_mae(run: pd.DataFrame, column: str = "pred") -> pd.Series:
@@ -109,31 +120,58 @@ def wide_weather(frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def gas_carbon(frame: pd.DataFrame) -> pd.DataFrame:
-    sources = load_sources()
+def against_wide(
+    frame: pd.DataFrame, name: str, extend: Callable[[pd.DataFrame], pd.DataFrame]
+) -> pd.DataFrame:
+    """Version 4, the wide weather and what ``extend`` adds to it, on the same folds."""
     v4 = rolling_backtest(frame, TARGET, RULE_START, refit=True)
     reference = daily_mae(v4)
-    wide = add_wide_weather(frame, load_source(WIDE_SOURCE), sources)
+    wide = add_wide_weather(frame, load_source(WIDE_SOURCE), load_sources())
     wide_run = rolling_backtest(wide, TARGET, RULE_START, refit=True)
-    fuel = {name: load_source(name) for name in (GAS_SOURCE, EUA_SOURCE)}
-    run = rolling_backtest(
-        add_fuel(wide, fuel, sources), TARGET, RULE_START, refit=True
-    )
+    run = rolling_backtest(extend(wide), TARGET, RULE_START, refit=True)
     rows = [
         row("version 4", v4, "pred", reference),
         row("version 4 with the wide weather", wide_run, "pred", reference),
-        row("wide weather with gas and carbon", run, "pred", reference),
+        row(name, run, "pred", reference),
+        row("gain over the wide weather", run, "pred", daily_mae(wide_run)),
     ]
-    over_wide = row("gain over the wide weather", run, "pred", daily_mae(wide_run))
-    print(over_wide, flush=True)
-    return pd.DataFrame([*rows, over_wide])
+    return pd.DataFrame(rows)
+
+
+def gas_carbon(frame: pd.DataFrame) -> pd.DataFrame:
+    fuel = {name: load_source(name) for name in (GAS_SOURCE, EUA_SOURCE)}
+    return against_wide(
+        frame,
+        "wide weather with gas and carbon",
+        lambda wide: add_fuel(wide, fuel, load_sources()),
+    )
+
+
+def weather_change(frame: pd.DataFrame) -> pd.DataFrame:
+    sources = load_sources()
+    weather = {name: load_source(name) for name in (LIVE_SOURCE, WIDE_SOURCE)}
+
+    def extend(wide: pd.DataFrame) -> pd.DataFrame:
+        out = add_late_prices(add_weather_change(wide, weather, sources))
+        late = leakage_violations(out)
+        if not late.empty:
+            raise RuntimeError(f"features public after issue time:\n{late.head()}")
+        return out
+
+    return against_wide(frame, "wide weather with change and late prices", extend)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--candidate",
-        choices=["median_mad", "window_average", "wide_weather", "gas_carbon"],
+        choices=[
+            "median_mad",
+            "window_average",
+            "wide_weather",
+            "gas_carbon",
+            "weather_change",
+        ],
         required=True,
     )
     args = parser.parse_args()
@@ -145,8 +183,10 @@ def main() -> None:
         table, name = window_average(frame), "select_v5_average.csv"
     elif args.candidate == "wide_weather":
         table, name = wide_weather(frame), "select_v5_weather.csv"
-    else:
+    elif args.candidate == "gas_carbon":
         table, name = gas_carbon(frame), "select_v5_fuel.csv"
+    else:
+        table, name = weather_change(frame), "select_v5_change.csv"
     table.to_csv(RESULTS / name, index=False)
     print(table.round(3).to_string(index=False))
 

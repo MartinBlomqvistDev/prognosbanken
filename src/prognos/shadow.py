@@ -32,6 +32,16 @@ run with these prices, is stricter: its MAE on the rule's year must be lower
 than both version 4's and the wide-weather candidate's on the same folds. Both
 prices are used with their owners' permission and are never written to a
 committed file. The candidate did not pass, so it does not issue.
+
+A fifth candidate adds two things to the wide weather: how the weather changes
+from the issue day to the target day (``add_weather_change``) and the issue
+day's last four prices on every row (``add_late_prices``). Its gate, written on
+2026-12-22 before the candidate was run on the rule's year, is the fourth's: a
+lower MAE than both version 4 and the wide-weather candidate on the same folds.
+It is run once, with one set of columns and no variants, and it is the last
+candidate to use that year. The idea came from version 4's errors, on that year
+among others, and the columns were picked on issue days 2025-07-01 to
+2026-10-30, so passing is weak evidence and the forward days decide.
 """
 
 import hashlib
@@ -50,6 +60,7 @@ from prognos.features import (
     build_features_v3,
     hourly_price,
     leakage_violations,
+    shift_local_days,
 )
 from prognos.inputs import allowed_run
 from prognos.live import LateIssueError, gate_closure_utc
@@ -175,7 +186,7 @@ def rolling_backtest_normalised(
     return pd.concat(parts, ignore_index=True)
 
 
-# Candidate 3: calibration-window averaging (Marcjasz, Serafin and Weron 2018).
+# Candidate 2: calibration-window averaging (Marcjasz, Serafin and Weron 2018).
 # Version 4 is kept and averaged with models trained on only the newest days,
 # so a change of regime reaches the forecast within weeks.
 
@@ -221,7 +232,7 @@ def averaged_backtest(
     return pd.concat(parts, ignore_index=True)
 
 
-# Candidate 4: tomorrow's weather where the price SE4 follows is set. SE4's
+# Candidate 3: tomorrow's weather where the price SE4 follows is set. SE4's
 # daily price changes move with SE3's and Germany's, and the weather for the
 # target day is the only input that has ever improved the model; version 4 sees
 # it at six points in and around SE4 only.
@@ -292,6 +303,80 @@ def add_fuel(
         ).set_index("index")
         out[column] = joined[column]
         out[f"avail_{column}"] = joined[f"avail_{column}"]
+    return out
+
+
+# Candidate 5: the change in the weather and the issue day's last prices, on top
+# of the wide weather. Version 4 starts from day D's prices and reads the weather
+# of D+1, but never the weather that went with day D's prices. The prices of the
+# hours nearest the target day reach only the rows of those same hours.
+
+CHANGE_VARIABLES = {
+    "wind_power": "wp",
+    "temperature_2m": "t2m",
+    "shortwave_radiation": "rad",
+}
+CHANGE_GROUPS = {
+    "se4": ("openmeteo_ifs", ("",)),
+    "se3": (WIDE_SOURCE, ("se3_",)),
+    "dk1_de": (WIDE_SOURCE, ("dk1_", "de_")),
+}
+CUT_IN_MS, RATED_MS = 3.0, 12.5
+LATE_HOURS = (20, 21, 22, 23)
+
+
+def wind_power(kmh: pd.Series) -> pd.Series:
+    """Share of rated power at a wind speed: 0 below cut-in, cubic, 1 from rated."""
+    speed = (kmh / 3.6).clip(CUT_IN_MS, RATED_MS)
+    return (speed**3 - CUT_IN_MS**3) / (RATED_MS**3 - CUT_IN_MS**3)
+
+
+def add_weather_change(
+    frame: pd.DataFrame, weather: dict[str, pd.DataFrame], sources: Sources
+) -> pd.DataFrame:
+    """``frame`` with day D's weather and its change to day D+1, per group of points.
+
+    Both days come from the one run the availability rule allows for the issue
+    day, so the change never mixes two runs. Each group and variable gives three
+    columns: the value at the same local hour on day D, the change from it to the
+    target hour, and the mean of that change over the target day.
+    """
+    days = frame["issue_day"]
+    today = shift_local_days(frame["target_utc"], 1, sources.tz)
+    new: dict[str, pd.Series] = {}
+    for group, (name, prefixes) in CHANGE_GROUPS.items():
+        source = sources.sources[name]
+        runs = weather[name]
+        archived = archived_runs(runs)
+        chosen = {d: allowed_run(d, source, archived) for d in days.unique()}
+        run = pd.Series(pd.to_datetime([chosen[d] for d in days], utc=True), days.index)
+        points = runs[runs["point"].str.startswith(prefixes)]
+        points = points.assign(wind_power=wind_power(points["wind_speed_100m"]))
+        means = points.groupby(["run_utc", "time_utc"])[list(CHANGE_VARIABLES)].mean()
+        at_target = means.reindex(pd.MultiIndex.from_arrays([run, frame["target_utc"]]))
+        at_today = means.reindex(pd.MultiIndex.from_arrays([run, today]))
+        available = run + pd.Timedelta(hours=source.availability.hours)
+        for variable, short in CHANGE_VARIABLES.items():
+            value = pd.Series(at_today[variable].to_numpy(), index=frame.index)
+            change = pd.Series(at_target[variable].to_numpy(), frame.index) - value
+            for column, values in (
+                (f"{short}_{group}_today", value),
+                (f"{short}_{group}_change", change),
+                (f"{short}_{group}_change_day", change.groupby(days).transform("mean")),
+            ):
+                new[column] = values
+                new[f"avail_{column}"] = available
+    return pd.concat([frame, pd.DataFrame(new)], axis=1)
+
+
+def add_late_prices(frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame`` with day D's prices at 20 to 23 local time on every row of the day."""
+    out = frame.copy()
+    for hour in LATE_HOURS:
+        rows = frame[frame["hour_local"] == hour].set_index("issue_day")
+        column = f"price_today_{hour}"
+        out[column] = out["issue_day"].map(rows["price_lag1d"])
+        out[f"avail_{column}"] = out["issue_day"].map(rows["avail_price_lag1d"])
     return out
 
 

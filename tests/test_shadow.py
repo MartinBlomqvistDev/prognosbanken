@@ -386,3 +386,89 @@ def test_prices_used_by_permission_are_fetched_only_by_name():
     assert ON_REQUEST == {shadow.GAS_SOURCE, shadow.EUA_SOURCE}
     code = (ROOT / "pipeline" / "01_fetch.py").read_text(encoding="utf-8")
     assert "if n not in ON_REQUEST" in code
+
+
+def _change_frame(day: date, sources) -> pd.DataFrame:
+    from prognos.features import add_calendar, target_frame
+
+    frame = add_calendar(target_frame(day - timedelta(days=1), day, sources), sources)
+    hours = frame["hour_local"]
+    frame["price_lag1d"] = 100.0 * frame["issue_day"].map(lambda d: d.day) + hours
+    frame["avail_price_lag1d"] = pd.Timestamp(day - timedelta(days=2), tz=UTC)
+    return frame
+
+
+def test_wind_power_is_zero_below_cut_in_and_one_from_rated_speed():
+    ms = pd.Series([0.0, 3.0, 8.0, 12.5, 30.0])
+    out = shadow.wind_power(ms * 3.6)
+    assert out.iloc[[0, 1, 3, 4]].tolist() == pytest.approx([0, 0, 1, 1])
+    assert out.iloc[2] == pytest.approx((8**3 - 27) / (12.5**3 - 27))
+
+
+def test_the_weather_change_takes_both_days_from_one_run():
+    from tests.test_features_v2 import _weather
+
+    sources = load_sources()
+    first_run = datetime(2025, 6, 1, 12, tzinfo=UTC)
+    # Every run is offset by its number, so a value tells which run it is from.
+    weather = {
+        "openmeteo_ifs": _weather(sources, first_run, 5),
+        shadow.WIDE_SOURCE: _weather(_wide_only(sources), first_run, 5),
+    }
+    frame = _change_frame(date(2025, 6, 4), sources)
+    out = shadow.add_weather_change(frame, weather, sources)
+    row = out[out["issue_day"] == date(2025, 6, 4)].iloc[0]
+    # 2025-06-04 00:00 local is 10 hours into the run of 2025-06-03, number 2.
+    assert row["t2m_se4_today"] == pytest.approx(10 + 2)
+    # The same run a day later is 24 higher; two runs would give 25 or 23.
+    changes = out.filter(regex="^(t2m|rad).*_change(_day)?$")
+    assert changes.shape[1] == 12
+    assert changes.eq(24.0).all().all()
+    added = [c for c in out.columns if c not in frame.columns]
+    assert len([c for c in added if not c.startswith("avail_")]) == 27
+    run_public = pd.Timestamp("2025-06-03 19:00", tz=UTC)
+    assert all(row[c] == run_public for c in added if c.startswith("avail_"))
+
+
+def test_the_weather_change_averages_only_its_own_points():
+    from tests.test_features_v2 import _weather
+
+    sources = load_sources()
+    first_run = datetime(2025, 6, 1, 12, tzinfo=UTC)
+    wide = _weather(_wide_only(sources), first_run, 4)
+    wide.loc[wide["point"].str.startswith("se3_"), "temperature_2m"] = 7.0
+    weather = {"openmeteo_ifs": _weather(sources, first_run, 4)}
+    weather[shadow.WIDE_SOURCE] = wide
+    frame = _change_frame(date(2025, 6, 4), sources)
+    out = shadow.add_weather_change(frame, weather, sources)
+    assert out["t2m_se3_today"].eq(7.0).all()
+    assert out["t2m_se3_change"].eq(0.0).all()
+    assert out["t2m_dk1_de_change"].eq(24.0).all()
+
+
+def test_late_prices_are_the_issue_days_own_and_the_same_on_every_row():
+    sources = load_sources()
+    out = shadow.add_late_prices(_change_frame(date(2025, 6, 4), sources))
+    for day, rows in out.groupby("issue_day"):
+        for hour in shadow.LATE_HOURS:
+            assert rows[f"price_today_{hour}"].eq(100.0 * day.day + hour).all()
+    assert (out["avail_price_today_23"] == out["avail_price_lag1d"]).all()
+
+
+def test_the_new_columns_do_not_read_the_target():
+    from tests.test_features_v2 import _weather
+
+    sources = load_sources()
+    first_run = datetime(2025, 6, 1, 12, tzinfo=UTC)
+    weather = {
+        "openmeteo_ifs": _weather(sources, first_run, 4),
+        shadow.WIDE_SOURCE: _weather(_wide_only(sources), first_run, 4),
+    }
+    frame = _change_frame(date(2025, 6, 4), sources)
+    built = [
+        shadow.add_late_prices(
+            shadow.add_weather_change(frame.assign(price=price), weather, sources)
+        ).drop(columns="price")
+        for price in (1.0, 9999.0)
+    ]
+    pd.testing.assert_frame_equal(*built)
