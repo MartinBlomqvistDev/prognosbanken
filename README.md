@@ -513,6 +513,21 @@ was stricter and was written on 2026-12-21, before the run: its MAE also had to
 be lower than the wide-weather candidate's. It failed. Against that candidate
 its gain is -0.7 % (-2.3 to +0.7) (`results/select_v5_fuel.csv`).
 
+The rule for a fifth candidate was written on 2026-12-22, before the candidate
+was run on that year. Version 4 starts from the issue day's prices and
+reads the target day's weather, but it never sees the issue day's weather. It
+cannot tell that today is windy and tomorrow will be calm. The candidate adds
+two things to the wide weather. The first is how wind power, temperature and
+radiation change from the issue day to the target day in SE4, in SE3, and in
+Jutland and Germany together. The second is the issue day's last four hourly
+prices, on every row.
+
+The entry test is the same as the fourth's: a lower MAE than both version 4 and
+the wide-weather candidate. The candidate runs once on that year, as one set of
+columns, and is the last to use it. The idea came from version 4's errors, on
+that year among others, and the columns were picked on issue days 2025-07-01 to
+2026-10-30. Passing is therefore weak evidence, and the forward days decide.
+
 ## Data
 
 Everything the live forecast reads is public. `config/sources.yaml` lists every
