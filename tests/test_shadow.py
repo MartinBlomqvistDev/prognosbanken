@@ -1,5 +1,6 @@
 """The version 5 shadow: its own record, the same inputs, and the rule in advance."""
 
+import importlib.util
 import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -131,10 +132,10 @@ def test_the_rule_waits_for_sixty_days(tmp_path):
     assert shadow.verdict(records, "median_mad")["verdict"] == "pending"
 
 
-def test_a_clear_gain_replaces_version_4_only_if_the_battery_holds(tmp_path):
+def test_a_clear_gain_beats_version_4_only_if_the_battery_holds(tmp_path):
     better = _cards(tmp_path / "a", 70, 5.0, 30.0)
     out = shadow.verdict(better, "median_mad")
-    assert out["verdict"] == "replaces version 4"
+    assert out["verdict"] == "beats version 4"
     assert out["days_scored"] == shadow.DECISION_DAYS
     worse_battery = _cards(tmp_path / "b", 70, 5.0, 29.0)
     assert shadow.verdict(worse_battery, "median_mad")["verdict"] == "version 4 stays"
@@ -151,7 +152,8 @@ def _wide_only(sources):
     )
 
 
-def test_issue_writes_the_candidate_beside_version_4(tmp_path, data):  # noqa: F811
+@pytest.mark.parametrize("candidate", shadow.CANDIDATES)
+def test_issue_writes_the_candidate_beside_version_4(tmp_path, data, candidate):  # noqa: F811
     from tests.test_features_v2 import _weather
 
     dayahead, volumes, consumption = data
@@ -163,24 +165,63 @@ def test_issue_writes_the_candidate_beside_version_4(tmp_path, data):  # noqa: F
     weather = _weather(sources, first_run, 61)
     wide = _weather(_wide_only(sources), first_run, 61)
     args = (today, now, dayahead, volumes, consumption, weather, wide, sources)
-    path = shadow.issue(tmp_path, "wide_weather", *args)
+    path = shadow.issue(tmp_path, candidate, *args)
     doc = json.loads(path.read_text(encoding="utf-8"))
-    assert path.parent == tmp_path / "forecasts" / "wide_weather"
-    assert doc["model"] == shadow.CANDIDATES["wide_weather"]
+    assert path.parent == tmp_path / "forecasts" / candidate
+    assert doc["model"] == shadow.CANDIDATES[candidate]
     assert doc["wide_weather_run_utc"] == doc["weather_run_utc"]
     assert all(r["q10"] <= r["pred"] <= r["q90"] for r in doc["rows"])
     with pytest.raises(FileExistsError):
-        shadow.issue(tmp_path, "wide_weather", *args)
+        shadow.issue(tmp_path, candidate, *args)
     late = now.replace(hour=11)
     with pytest.raises(LateIssueError):
-        shadow.issue(
-            tmp_path, "wide_weather", today - timedelta(days=1), late, *args[2:]
-        )
+        shadow.issue(tmp_path, candidate, today - timedelta(days=1), late, *args[2:])
     # Without the wide run the candidate does not issue on version 4's weather alone.
     with pytest.raises(RuntimeError, match="no wide weather run"):
-        shadow.issue(
-            tmp_path / "other", "wide_weather", *args[:6], wide.iloc[0:0], sources
-        )
+        shadow.issue(tmp_path / "other", candidate, *args[:6], wide.iloc[0:0], sources)
+
+
+def _shadow_step():
+    spec = importlib.util.spec_from_file_location(
+        "shadow_step", ROOT / "pipeline" / "10_shadow.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_failing_candidate_does_not_cost_the_other_its_day(tmp_path, monkeypatch):
+    step = _shadow_step()
+    issued = []
+
+    def issue(records, candidate, *args):
+        if candidate == "wide_weather":
+            raise RuntimeError("no wide weather run")
+        issued.append(candidate)
+        return tmp_path / candidate
+
+    monkeypatch.setattr(step, "issue", issue)
+    monkeypatch.setattr(step, "load_source", lambda name: None)
+    monkeypatch.setattr(step, "score_all", lambda *args: [])
+    monkeypatch.setattr(step, "live_forecast_path", lambda day: tmp_path)
+    seen = pd.DataFrame({"source": ["entsoe_load_forecast"]})
+    monkeypatch.setattr(step, "publication_report", lambda *args: seen)
+    monkeypatch.setattr("sys.argv", ["10_shadow.py", "--records", str(tmp_path)])
+    # The step still fails, so the run turns red.
+    with pytest.raises(SystemExit, match="wide_weather"):
+        step.main()
+    assert issued == ["weather_change"]
+    assert (tmp_path / "verdict_wide_weather.json").exists()
+    assert (tmp_path / "load_forecast_seen.csv").exists()
+
+
+def test_the_record_is_committed_even_when_a_candidate_failed():
+    text = (ROOT / ".github" / "workflows" / "shadow.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["run"]["steps"]
+    commit = next(s for s in steps if s.get("name") == "Commit the shadow record")
+    run = next(s for s in steps if s.get("name") == "Run the candidates")
+    assert run["id"] == "candidates"
+    assert "steps.candidates.conclusion == 'failure'" in commit["if"]
 
 
 def test_the_live_job_never_runs_the_shadow():

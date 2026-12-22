@@ -78,9 +78,12 @@ jobs:
         run: uv run python pipeline/01_fetch.py --only entsoe_load_forecast
 
       - name: Run the candidates
+        id: candidates
         run: uv run python pipeline/10_shadow.py --records records
 
+      # Also when a candidate failed, so the others keep their forecast.
       - name: Commit the shadow record
+        if: success() || steps.candidates.conclusion == 'failure'
         working-directory: records
         run: |
           git config user.name "MartinBlomqvistDev"
