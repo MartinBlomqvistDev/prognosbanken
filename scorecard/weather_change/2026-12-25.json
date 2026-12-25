@@ -1,0 +1,17 @@
+{
+ "issue_day": "2026-12-25",
+ "target_day": "2026-12-26",
+ "status": "scored",
+ "candidate": "lgbm_l1_conformal_v5_weather_change",
+ "live": "lgbm_l1_conformal_v4",
+ "hours": 24,
+ "truth_mean": 6.948,
+ "mae_candidate": 16.101,
+ "bias_candidate": 14.394,
+ "battery_eur_candidate": -0.01,
+ "mae_v4": 50.58,
+ "bias_v4": 50.58,
+ "battery_eur_v4": -2.364,
+ "mae_persistence": 111.637,
+ "scored_utc": "2026-12-25T13:47:52+00:00"
+}
