@@ -1,6 +1,6 @@
 {
  "candidate": "wide_weather",
  "days_needed": 60,
- "days_scored": 7,
+ "days_scored": 8,
  "verdict": "pending"
 }
