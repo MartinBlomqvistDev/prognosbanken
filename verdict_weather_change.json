@@ -1,6 +1,6 @@
 {
  "candidate": "weather_change",
  "days_needed": 60,
- "days_scored": 11,
+ "days_scored": 12,
  "verdict": "pending"
 }
